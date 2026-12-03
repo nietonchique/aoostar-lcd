@@ -407,7 +407,7 @@ nunlinks                        4    0
     #[test]
     fn finished_scrub_is_not_reported() {
         let pool = parse_pool("storage01", FINISHED, LIST, 1_792_300_000, &|_| None).unwrap();
-        assert!(pool.bad_devices.is_empty());
+        assert_eq!(pool.bad_devices, Vec::new());
         assert_eq!(pool.health, "ONLINE");
         assert_eq!(pool.total, 13_984_413_515_776);
         assert_eq!(pool.used, 5_761_973_223_424);

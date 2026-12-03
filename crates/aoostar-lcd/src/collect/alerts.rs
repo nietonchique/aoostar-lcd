@@ -276,6 +276,6 @@ mod tests {
         assert_eq!(alerts[2].starts_at, None);
         assert_eq!(alerts[2].summary, None);
         assert!(parse_alerts("{}").is_err());
-        assert!(parse_alerts("[]").unwrap().is_empty());
+        assert_eq!(parse_alerts("[]").unwrap(), Vec::new());
     }
 }

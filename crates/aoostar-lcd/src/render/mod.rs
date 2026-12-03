@@ -334,7 +334,7 @@ mod tests {
             .health
             .problems
             .push(outage("cars", Severity::Warning));
-        assert!(alarms(&snapshot, &test_strings()).is_empty());
+        assert_eq!(alarms(&snapshot, &test_strings()), Vec::new());
         assert_ne!(plan(&snapshot, &config(), &I18n::english()), [Page::Alarm]);
 
         snapshot

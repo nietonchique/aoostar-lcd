@@ -338,8 +338,8 @@ homelab-compose@ghost.service       not-found inactive dead homelab-compose@ghos
         assert_eq!(rows[0].active, "active");
         assert_eq!(rows[1].active, "inactive");
         assert_eq!(rows[2].load, "not-found");
-        assert!(parse_list_units("").is_empty());
-        assert!(parse_list_units("short line\n").is_empty());
+        assert_eq!(parse_list_units(""), Vec::new());
+        assert_eq!(parse_list_units("short line\n"), Vec::new());
     }
 
     #[test]
