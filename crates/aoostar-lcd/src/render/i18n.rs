@@ -236,6 +236,7 @@ impl I18n {
     }
 
     /// Plural phrase with the count substituted.
+    #[allow(clippy::literal_string_with_formatting_args)]
     pub fn tn(&self, key: &str, n: u64) -> String {
         let category = match (self.plurals, n % 100, n % 10) {
             (PluralFamily::En, 1, _) => "one",

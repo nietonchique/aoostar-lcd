@@ -672,7 +672,7 @@ mod tests {
                 unit("smb", "failed", Some(3500)),
                 unit("shop", "failed", Some(1500)),
             ],
-            maintenance: ["dockge".to_owned()].into_iter().collect(),
+            maintenance: std::iter::once("dockge".to_owned()).collect(),
         };
 
         let docker = DockerState {

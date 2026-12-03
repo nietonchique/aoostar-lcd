@@ -182,6 +182,7 @@ impl AooScreen {
             .with_context(|| "Failed to send display off")
     }
 
+    #[allow(clippy::needless_pass_by_value)] // `ToRgb565` is implemented for `&RgbImage`/`&RgbaImage`.
     pub fn send_image(&mut self, image: impl ToRgb565) -> anyhow::Result<()> {
         let img_rgb565 = image.to_rgb565_le();
         debug!(
@@ -257,7 +258,7 @@ impl AooScreen {
         }
     }
 
-    pub fn is_cache_enabled(&self) -> bool {
+    pub const fn is_cache_enabled(&self) -> bool {
         self.enable_cache
     }
 
@@ -285,7 +286,7 @@ impl AooScreen {
                 Ok(written) => {
                     remaining = &remaining[written..];
                 }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => {
                     if let Ok(queued) = port.bytes_to_write() {
                         debug!("Bytes queued to send: {queued}");

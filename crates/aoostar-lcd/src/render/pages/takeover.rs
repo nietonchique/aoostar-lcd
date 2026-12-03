@@ -150,6 +150,7 @@ fn phase_frame(
     strings: &I18n,
     empty: &str,
 ) {
+    const MAX_ROWS: usize = 6;
     let top = MARGIN;
     let height = HEIGHT - 2.0 * MARGIN;
     let panel_w = 356.0;
@@ -213,7 +214,6 @@ fn phase_frame(
         );
         return;
     }
-    const MAX_ROWS: usize = 6;
     let overflow = rows.len() > MAX_ROWS;
     let shown = if overflow { MAX_ROWS - 1 } else { rows.len() };
     // With overflow the last slot belongs to the "and N more" row.
@@ -260,10 +260,10 @@ pub(super) fn startup(view: &View<'_>) -> Canvas {
         big: format!("{up} / {total}"),
         big_label: strings.tn("plurals.services_up", up as u64),
         progress: (total > 0).then(|| up as f32 / total as f32),
-        details: vec![match view.snapshot.host.uptime_secs {
-            Some(uptime) => format!("{} {}", strings.t("phase.uptime"), stopwatch(uptime as i64)),
-            None => format!("{} --", strings.t("phase.uptime")),
-        }],
+        details: vec![view.snapshot.host.uptime_secs.map_or_else(
+            || format!("{} --", strings.t("phase.uptime")),
+            |uptime| format!("{} {}", strings.t("phase.uptime"), stopwatch(uptime as i64)),
+        )],
     };
     let rows: Vec<PhaseRow> = pending
         .iter()
@@ -325,7 +325,7 @@ pub fn shutdown_page(
                 stopwatch(elapsed_secs as i64)
             )];
             if let Some(containers) = containers {
-                details.push(strings.tn("plurals.containers", containers as u64));
+                details.push(strings.tn("plurals.containers", u64::from(containers)));
             }
             details
         },

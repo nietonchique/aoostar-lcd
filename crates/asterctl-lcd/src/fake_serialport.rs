@@ -21,14 +21,14 @@ impl Default for FakeSerialPort {
 }
 
 impl FakeSerialPort {
-    pub fn new() -> FakeSerialPort {
+    pub const fn new() -> Self {
         Self {
             baud_rate: 1_500_000,
             data_bits: DataBits::Eight,
             flow_control: FlowControl::None,
             parity: Parity::None,
             stop_bits: StopBits::One,
-            timeout: Default::default(),
+            timeout: Duration::ZERO,
         }
     }
 }
@@ -47,7 +47,7 @@ impl std::io::Write for FakeSerialPort {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         // just some approximation, additional overhead like flushing etc is not considered
         let byte_rate =
-            self.baud_rate / (1 + u8::from(self.data_bits) + u8::from(self.stop_bits)) as u32;
+            self.baud_rate / u32::from(1 + u8::from(self.data_bits) + u8::from(self.stop_bits));
         let delay = Duration::from_micros((buf.len() * 1000 * 1000 / byte_rate as usize) as u64);
         sleep(delay);
         Ok(buf.len())
@@ -154,7 +154,7 @@ impl SerialPort for FakeSerialPort {
     }
 
     fn try_clone(&self) -> serialport::Result<Box<dyn SerialPort>> {
-        Ok(Box::new(FakeSerialPort {
+        Ok(Box::new(Self {
             baud_rate: self.baud_rate,
             data_bits: self.data_bits,
             flow_control: self.flow_control,

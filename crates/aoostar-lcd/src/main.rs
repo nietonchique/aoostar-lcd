@@ -1,6 +1,4 @@
-//! Granite front-panel status display.
-
-#![forbid(unsafe_code)]
+//! Front-panel status display daemon for the AOOSTAR WTR MAX.
 
 mod collect;
 mod config;

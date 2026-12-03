@@ -39,31 +39,31 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 10] = [
-        Page::Alarm,
-        Page::Startup,
-        Page::Home,
-        Page::Problems,
-        Page::Ci,
-        Page::Hdd,
-        Page::Zfs,
-        Page::Temps,
-        Page::Load,
-        Page::Space,
+    pub const ALL: [Self; 10] = [
+        Self::Alarm,
+        Self::Startup,
+        Self::Home,
+        Self::Problems,
+        Self::Ci,
+        Self::Hdd,
+        Self::Zfs,
+        Self::Temps,
+        Self::Load,
+        Self::Space,
     ];
 
     pub const fn slug(self) -> &'static str {
         match self {
-            Page::Alarm => "alarm",
-            Page::Startup => "startup",
-            Page::Home => "home",
-            Page::Problems => "problems",
-            Page::Ci => "ci",
-            Page::Hdd => "hdd",
-            Page::Zfs => "zfs",
-            Page::Temps => "temps",
-            Page::Load => "load",
-            Page::Space => "space",
+            Self::Alarm => "alarm",
+            Self::Startup => "startup",
+            Self::Home => "home",
+            Self::Problems => "problems",
+            Self::Ci => "ci",
+            Self::Hdd => "hdd",
+            Self::Zfs => "zfs",
+            Self::Temps => "temps",
+            Self::Load => "load",
+            Self::Space => "space",
         }
     }
 }
@@ -262,12 +262,9 @@ fn dwell(page: Page, config: &Config) -> Duration {
 
 /// Renders every page of a snapshot (offline preview).
 pub fn render_all(snapshot: &Snapshot, config: &Config, now_unix: i64) -> Vec<(Page, RgbImage)> {
-    let strings = match I18n::load(config) {
-        Ok(strings) => strings,
-        // A broken language table must not take check/preview down: fall
-        // back to English and let the error surface in run.
-        Err(_) => I18n::english(),
-    };
+    // A broken language table must not take check/preview down: fall
+    // back to English and let the error surface in run.
+    let strings = I18n::load(config).unwrap_or_else(|_| I18n::english());
     Page::ALL
         .iter()
         .enumerate()

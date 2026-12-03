@@ -9,6 +9,9 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 ab_glyph = "0.2"
 anyhow = "1.0"

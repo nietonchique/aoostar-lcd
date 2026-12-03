@@ -182,26 +182,30 @@ fn assemble(config: &Config, sample: Sample, slots: &Slots) -> Snapshot {
         }
     }
 
-    let alerts_input = match &config.alerts {
-        None => AlertsInput::Disabled,
-        Some(_) => match slots.alerts(now) {
-            Some(list) => AlertsInput::Active(list),
-            None => match slots.alerts_error() {
+    let alerts_input = if config.alerts.is_some() {
+        slots.alerts(now).map_or_else(
+            || match slots.alerts_error() {
                 Some(NO_TOKEN) => AlertsInput::NoToken,
                 Some(reason) => AlertsInput::Unavailable(reason),
                 None if slots.alerts_ever_fetched() => AlertsInput::Unavailable("stale"),
                 None => AlertsInput::Pending,
             },
-        },
+            |list| AlertsInput::Active(list),
+        )
+    } else {
+        AlertsInput::Disabled
     };
     let no_families: &[String] = &[];
-    let (local_node, outage_families) = match &config.alerts {
-        Some(alerts) => (
-            alerts.local_node.as_deref(),
-            alerts.outage_families.as_slice(),
-        ),
-        None => (None, no_families),
-    };
+    let (local_node, outage_families) =
+        config
+            .alerts
+            .as_ref()
+            .map_or((None, no_families), |alerts| {
+                (
+                    alerts.local_node.as_deref(),
+                    alerts.outage_families.as_slice(),
+                )
+            });
     let health = health::build(&Inputs {
         alerts: alerts_input,
         local_node,

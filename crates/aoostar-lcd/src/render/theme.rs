@@ -12,7 +12,7 @@ pub struct Rgb(pub u8, pub u8, pub u8);
 
 impl From<Rgb> for tiny_skia::Color {
     fn from(value: Rgb) -> Self {
-        tiny_skia::Color::from_rgba8(value.0, value.1, value.2, 255)
+        Self::from_rgba8(value.0, value.1, value.2, 255)
     }
 }
 

@@ -20,8 +20,8 @@ like. Hardware alarms (missing disks, degraded pools) show in every phase.
 
 The unit's `ExecStopPost` runs `aoostar-lcd shutdown`, which:
 
-1. reads `systemctl list-jobs` to tell ВЫКЛЮЧЕНИЕ (poweroff/halt) from
-   ПЕРЕЗАГРУЗКА (reboot);
+1. reads `systemctl list-jobs` to tell SHUTDOWN (poweroff/halt) from
+   REBOOT (reboot);
 2. draws the watched services stopping — `stopped 5 / 13`, the names still
    up in amber, failed units in red, the container count — one frame per
    second;

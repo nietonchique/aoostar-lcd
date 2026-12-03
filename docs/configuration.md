@@ -6,7 +6,8 @@ shipped [`config.example.toml`](../config.example.toml).
 | Section | Keys | Meaning |
 |---|---|---|
 | `[display]` | `device` | USB-serial device of the panel (by-id path) |
-| | `language` | `en` or `ru` — panel UI language |
+| | `language` | `auto` (default, from system locale) or one of the 10 built-in codes (`en`, `ru`, `uk`, `pl`, `de`, `fr`, `es`, `tr`, `zh`, `ko`) |
+| | `i18n_dir` | optional directory with extra or override `<code>.toml` translation files |
 | | `page_seconds` | seconds each page stays on screen (Home: double) |
 | | `heartbeat` | file touched after every frame (default `/run/aoostar-lcd/heartbeat`) |
 | | `clock_utc_offset_minutes` | status-bar clock shift from UTC |
@@ -35,3 +36,7 @@ shipped [`config.example.toml`](../config.example.toml).
 - The disk `[[disk]]` list is authoritative for alarms: a disk that
   disappears or reports SMART `FAILED` raises the ALARM even during the boot
   window.
+- **Optional mounts vs required mounts.** A failed `.mount` unit with `nofail`
+  or an `.automount` trigger (unless explicitly listed under `[services].units`)
+  is grouped into `failed jobs` alerts instead of triggering the full-screen
+  ALARM.

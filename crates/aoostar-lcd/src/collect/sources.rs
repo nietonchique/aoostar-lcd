@@ -28,6 +28,7 @@ const POOLS_INTERVAL: Duration = Duration::from_secs(30);
 const QUEUE_INTERVAL: Duration = Duration::from_secs(30);
 const SMART_INTERVAL: Duration = Duration::from_secs(60);
 
+#[allow(clippy::needless_pass_by_value)] // Passed directly to `Result::map_err`.
 fn describe(error: anyhow::Error) -> String {
     format!("{error:#}")
 }

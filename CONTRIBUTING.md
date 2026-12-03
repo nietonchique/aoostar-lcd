@@ -38,7 +38,7 @@ cargo run -p aoostar-lcd -- preview \
 ```bash
 cargo fmt --all --check         # formatting
 cargo clippy --workspace --all-targets -- -D warnings  # linting
-cargo test --workspace          # 92+ tests including pixel-level layout checks
+cargo test --workspace          # 100+ tests including pixel-level layout checks
 ```
 
 All three run in CI on every push and PR.

@@ -100,7 +100,7 @@ fn is_non_outage_unit(unit: &str, properties: &HashMap<&str, &str>) -> bool {
     {
         return true;
     }
-    if !unit.ends_with(".mount") {
+    if unit.strip_suffix(".mount").is_none() {
         return false;
     }
     let automounted = properties.get("TriggeredBy").is_some_and(|list| {

@@ -26,7 +26,7 @@ pub trait ToRgb565 {
 
 #[inline]
 const fn rgb888_to_rgb565(r: u8, g: u8, b: u8) -> u16 {
-    ((r & 248) as u16) << 8 | ((g & 252) as u16) << 3 | ((b as u16) >> 3)
+    ((r & 0xF8) as u16) << 8 | ((g & 0xFC) as u16) << 3 | ((b as u16) >> 3)
 }
 
 fn encode_rgb565_le(

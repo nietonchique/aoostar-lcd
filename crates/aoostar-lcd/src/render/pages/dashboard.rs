@@ -183,17 +183,16 @@ const fn severity_color(problem: &Problem) -> Rgb {
 }
 
 pub(super) fn problems(canvas: &mut Canvas, view: &View<'_>) {
+    const ROWS: usize = 3;
     let strings = view.strings;
     let list = &view.snapshot.health.problems;
     if list.is_empty() {
         empty_message(canvas, strings.t("problems.none"));
         return;
     }
-    const ROWS: usize = 3;
     let row_height = (BODY_HEIGHT - GAP * (ROWS as f32 - 1.0)) / ROWS as f32;
     let overflow = list.len() > ROWS;
     let shown = if overflow { ROWS - 1 } else { list.len() };
-
     for (row, problem) in list.iter().take(shown).enumerate() {
         let y = BODY_TOP + row as f32 * (row_height + GAP);
         card(
@@ -210,16 +209,15 @@ pub(super) fn problems(canvas: &mut Canvas, view: &View<'_>) {
         let detail_text = strings.detail(&problem.detail);
         let (title_baseline, detail_baseline) =
             two_line_baselines(y, row_height, TITLE, subject, DETAIL, &detail_text, 12.0);
-        let age_width = match problem.since {
-            Some(since) => canvas.text(
+        let age_width = problem.since.map_or(0.0, |since| {
+            canvas.text(
                 RIGHT_EDGE,
                 title_baseline,
                 Align::Right,
                 age_style,
                 &strings.age(view.now - since),
-            ),
-            None => 0.0,
-        };
+            )
+        });
         let left = MARGIN + 34.0;
         let title_style = TITLE.color(match problem.class {
             ProblemClass::Outage if problem.severity == Severity::Critical => RED,
@@ -299,9 +297,9 @@ pub(super) fn problems(canvas: &mut Canvas, view: &View<'_>) {
 }
 
 pub(super) fn ci(canvas: &mut Canvas, view: &View<'_>) {
+    const ROWS: usize = 3;
     let strings = view.strings;
     let ci = &view.snapshot.ci;
-    const ROWS: usize = 3;
     let row_height = (BODY_HEIGHT - GAP * (ROWS as f32 - 1.0)) / ROWS as f32;
     let queued = ci.queued.unwrap_or(0);
     // The queue gets its own row when something waits; pipelines fill the rest.
@@ -529,8 +527,9 @@ pub(super) fn zfs(canvas: &mut Canvas, view: &View<'_>) {
                 strings.bytes(pool.total)
             ));
         }
-        let (scan_text, color) = match &pool.scan {
-            Some(scan) => {
+        let (scan_text, color) = pool.scan.as_ref().map_or_else(
+            || (None, if pool.is_healthy() { GREEN } else { RED }),
+            |scan| {
                 let mut text = format!("{} {:.0}%", scan_name(scan.kind), scan.percent);
                 if scan.paused {
                     text.push(' ');
@@ -542,9 +541,8 @@ pub(super) fn zfs(canvas: &mut Canvas, view: &View<'_>) {
                     text.push_str(&strings.age(eta as i64));
                 }
                 (Some(text), AMBER)
-            }
-            None => (None, if pool.is_healthy() { GREEN } else { RED }),
-        };
+            },
+        );
         parts.extend(scan_text);
         let details = parts.join(" · ");
         let detail_style = DETAIL.color(color);
@@ -756,9 +754,10 @@ fn list_panel(
 
 /// One row per volume and pool: free space, total, a meter and used %.
 pub(super) fn space(canvas: &mut Canvas, view: &View<'_>) {
-    let strings = view.strings;
-    let snapshot = view.snapshot;
-    let level = view.config.thresholds.space_used_percent;
+    const FREE_RIGHT: f32 = 420.0;
+    const TOTAL_LEFT: f32 = 440.0;
+    const METER_LEFT: f32 = 640.0;
+    const METER_RIGHT: f32 = 820.0;
     struct SpaceRow<'a> {
         label: &'a str,
         used: u64,
@@ -766,6 +765,9 @@ pub(super) fn space(canvas: &mut Canvas, view: &View<'_>) {
         available: bool,
         problem: bool,
     }
+    let strings = view.strings;
+    let snapshot = view.snapshot;
+    let level = view.config.thresholds.space_used_percent;
     let mut items: Vec<SpaceRow<'_>> = snapshot
         .volumes
         .iter()
@@ -790,10 +792,6 @@ pub(super) fn space(canvas: &mut Canvas, view: &View<'_>) {
         empty_message(canvas, strings.t("space.none"));
         return;
     }
-    const FREE_RIGHT: f32 = 420.0;
-    const TOTAL_LEFT: f32 = 440.0;
-    const METER_LEFT: f32 = 640.0;
-    const METER_RIGHT: f32 = 820.0;
     let (height, row_y) = rows(BODY_TOP, items.len(), 6.0);
     let size = (height * 0.7).clamp(MIN_SIZE, 56.0);
     let bold = TITLE.size(size);
