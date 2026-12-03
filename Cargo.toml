@@ -14,7 +14,6 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
 # Deliberate allows for pixel/metric arithmetic and concise internal APIs.
 cast_possible_truncation = "allow"
 cast_precision_loss = "allow"
