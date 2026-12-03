@@ -29,13 +29,9 @@ const fn rgb888_to_rgb565(r: u8, g: u8, b: u8) -> u16 {
     ((r & 0xF8) as u16) << 8 | ((g & 0xFC) as u16) << 3 | ((b as u16) >> 3)
 }
 
-fn encode_rgb565_le(
-    width: u32,
-    height: u32,
-    pixels: impl Iterator<Item = (u8, u8, u8)>,
-) -> BytesMut {
+fn encode_rgb565_le(width: u32, height: u32, pixels: impl Iterator<Item = [u8; 3]>) -> BytesMut {
     let mut out = BytesMut::with_capacity(width as usize * height as usize * 2);
-    for (r, g, b) in pixels {
+    for [r, g, b] in pixels {
         out.put_u16_le(rgb888_to_rgb565(r, g, b));
     }
     out
@@ -43,11 +39,7 @@ fn encode_rgb565_le(
 
 impl ToRgb565 for &RgbImage {
     fn to_rgb565_le(&self) -> BytesMut {
-        encode_rgb565_le(
-            self.width(),
-            self.height(),
-            self.pixels().map(|p| (p.0[0], p.0[1], p.0[2])),
-        )
+        encode_rgb565_le(self.width(), self.height(), self.pixels().map(|p| p.0))
     }
 }
 
@@ -56,7 +48,7 @@ impl ToRgb565 for &RgbaImage {
         encode_rgb565_le(
             self.width(),
             self.height(),
-            self.pixels().map(|p| (p.0[0], p.0[1], p.0[2])),
+            self.pixels().map(|p| [p.0[0], p.0[1], p.0[2]]),
         )
     }
 }

@@ -127,8 +127,16 @@ pub fn parse_show(text: &str) -> Vec<Shown> {
         };
         shown.push(Shown {
             unit: (*unit).to_owned(),
-            load: properties.get("LoadState").unwrap_or(&"").to_string(),
-            active: properties.get("ActiveState").unwrap_or(&"").to_string(),
+            load: properties
+                .get("LoadState")
+                .copied()
+                .unwrap_or_default()
+                .to_owned(),
+            active: properties
+                .get("ActiveState")
+                .copied()
+                .unwrap_or_default()
+                .to_owned(),
             changed_monotonic_us: properties
                 .get("StateChangeTimestampMonotonic")
                 .and_then(|value| value.parse().ok())
