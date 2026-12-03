@@ -45,7 +45,7 @@ pub const DETAIL: Style = Style::new(38.0, Weight::Medium, MUTED);
 /// Smallest text on the panel.
 pub const MIN_SIZE: f32 = 34.0;
 
-pub fn tone_color(tone: Tone) -> Rgb {
+pub const fn tone_color(tone: Tone) -> Rgb {
     match tone {
         Tone::Normal => TEXT,
         Tone::Warning => AMBER,
@@ -54,7 +54,7 @@ pub fn tone_color(tone: Tone) -> Rgb {
 }
 
 /// Meter fill: calm values are green rather than white.
-pub fn tone_fill(tone: Tone) -> Rgb {
+pub const fn tone_fill(tone: Tone) -> Rgb {
     match tone {
         Tone::Normal => GREEN,
         Tone::Warning => AMBER,
@@ -74,7 +74,7 @@ pub fn megabytes(value: u64) -> String {
     }
 }
 
-fn significant(amount: f64) -> String {
+pub fn significant(amount: f64) -> String {
     if amount < 9.95 {
         let text = format!("{amount:.1}");
         text.strip_suffix(".0").map(str::to_owned).unwrap_or(text)

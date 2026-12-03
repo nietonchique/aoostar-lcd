@@ -12,8 +12,7 @@ use crate::config::ServicesConfig;
 use super::proc;
 
 const SYSTEMCTL_TIMEOUT: Duration = Duration::from_secs(4);
-const SHOW_PROPERTIES: &str =
-    "Id,LoadState,ActiveState,StateChangeTimestampMonotonic,Type,RemainAfterExit";
+const SHOW_PROPERTIES: &str = "Id,LoadState,ActiveState,StateChangeTimestampMonotonic,Type,RemainAfterExit,TriggeredBy,Options";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitState {
@@ -26,8 +25,9 @@ pub struct UnitState {
     pub active: String,
     /// Unix seconds of the last state change, when known.
     pub since: Option<i64>,
-    /// A run-to-completion job (`Type=oneshot` without `RemainAfterExit`),
-    /// e.g. a timer-driven backup. Its failure is not a service outage.
+    /// A run-to-completion job (`Type=oneshot` without `RemainAfterExit`) or
+    /// an optional/automount `.mount` (`TriggeredBy=*.automount` or `nofail`).
+    /// Its failure is grouped as an alert, not a service outage.
     pub job: bool,
 }
 
@@ -86,10 +86,31 @@ pub struct Shown {
     pub unit: String,
     pub load: String,
     pub active: String,
-    /// Microseconds on CLOCK_MONOTONIC; 0 = never changed.
+    /// Microseconds on `CLOCK_MONOTONIC`; 0 = never changed.
     pub changed_monotonic_us: u64,
-    /// `Type=oneshot` and `RemainAfterExit=no`.
+    /// Run-to-completion oneshot or optional/automount `.mount` unit.
     pub job: bool,
+}
+
+/// Units whose failure is an alert rather than a host service outage:
+/// run-to-completion `oneshot` jobs and optional/automount `.mount` units.
+fn is_non_outage_unit(unit: &str, properties: &HashMap<&str, &str>) -> bool {
+    if properties.get("Type") == Some(&"oneshot")
+        && properties.get("RemainAfterExit") != Some(&"yes")
+    {
+        return true;
+    }
+    if !unit.ends_with(".mount") {
+        return false;
+    }
+    let automounted = properties.get("TriggeredBy").is_some_and(|list| {
+        list.split_whitespace()
+            .any(|trigger| trigger.ends_with(".automount"))
+    });
+    let nofail = properties
+        .get("Options")
+        .is_some_and(|opts| opts.split(',').any(|opt| opt == "nofail"));
+    automounted || nofail
 }
 
 pub fn parse_show(text: &str) -> Vec<Shown> {
@@ -112,8 +133,7 @@ pub fn parse_show(text: &str) -> Vec<Shown> {
                 .get("StateChangeTimestampMonotonic")
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(0),
-            job: properties.get("Type") == Some(&"oneshot")
-                && properties.get("RemainAfterExit") != Some(&"yes"),
+            job: is_non_outage_unit(unit, &properties),
         });
     }
     shown
@@ -153,7 +173,7 @@ fn systemctl(args: &[&str]) -> anyhow::Result<String> {
 }
 
 pub fn read(config: &ServicesConfig) -> anyhow::Result<SystemdState> {
-    let now = super::unix_now();
+    let now = crate::unix_now();
     let boot_unix = fs::read_to_string("/proc/uptime")
         .ok()
         .and_then(|text| parse_uptime(&text))
@@ -279,9 +299,7 @@ pub fn parse_jobs(text: &str) -> Option<Target> {
         let _job = fields.next()?;
         match (fields.next()?, fields.next()?) {
             ("reboot.target", "start") => Some(Target::Reboot),
-            ("poweroff.target", "start") | ("halt.target", "start") | ("kexec.target", "start") => {
-                Some(Target::Poweroff)
-            }
+            ("poweroff.target" | "halt.target" | "kexec.target", "start") => Some(Target::Poweroff),
             _ => None,
         }
     })
@@ -378,6 +396,43 @@ RemainAfterExit=yes
         assert_eq!(
             shown.iter().map(|s| s.job).collect::<Vec<_>>(),
             [false, false, true, false]
+        );
+    }
+
+    #[test]
+    fn optional_and_automount_mounts_are_classified_as_jobs() {
+        let text = "\
+Id=mnt-ansts.mount
+LoadState=loaded
+ActiveState=failed
+StateChangeTimestampMonotonic=100
+Type=cifs
+TriggeredBy=mnt-ansts.automount
+Options=ro,guest,vers=3.0,soft,nofail,_netdev
+
+Id=mnt-backup.mount
+LoadState=loaded
+ActiveState=failed
+StateChangeTimestampMonotonic=200
+Type=ext4
+TriggeredBy=
+Options=rw,nofail,noatime
+
+Id=mnt-volumes-services\\x2d01.mount
+LoadState=loaded
+ActiveState=failed
+StateChangeTimestampMonotonic=300
+Type=ext4
+TriggeredBy=
+Options=rw,noatime,x-nofail
+";
+        let shown = parse_show(text);
+        assert_eq!(shown.len(), 3);
+        // Automounted share and nofail mount are non-outage jobs; required
+        // mounts (even with an unrelated `x-nofail` option) remain outages.
+        assert_eq!(
+            shown.iter().map(|s| s.job).collect::<Vec<_>>(),
+            [true, true, false]
         );
     }
 

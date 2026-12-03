@@ -1,5 +1,7 @@
 //! Granite front-panel status display.
 
+#![forbid(unsafe_code)]
+
 mod collect;
 mod config;
 mod model;
@@ -84,30 +86,37 @@ fn main() -> anyhow::Result<()> {
             fixture,
             out_dir,
         } => preview(&Config::load(&config)?, &fixture, &out_dir),
-        Command::Off { config } => {
-            let config = Config::load(&config)?;
-            let mut screen = AooScreenBuilder::new().open_device(&device(&config))?;
-            screen.off()
-        }
+        Command::Off { config } => switch_off(&Config::load(&config)?),
         Command::Shutdown { config, max_secs } => shutdown::run(&Config::load(&config)?, max_secs),
     }
 }
 
-fn device(config: &Config) -> String {
-    config.display.device.to_string_lossy().into_owned()
+pub(crate) fn open_screen(config: &Config) -> anyhow::Result<asterctl_lcd::AooScreen> {
+    let device = config.display.device.to_string_lossy();
+    let mut screen = AooScreenBuilder::new()
+        .open_device(&device)
+        .context("opening LCD")?;
+    screen.init().context("initialising LCD")?;
+    Ok(screen)
 }
 
-fn unix_now() -> i64 {
+pub(crate) fn switch_off(config: &Config) -> anyhow::Result<()> {
+    let device = config.display.device.to_string_lossy();
+    AooScreenBuilder::new()
+        .open_device(&device)
+        .context("opening LCD")?
+        .off()
+        .context("switching LCD off")
+}
+
+pub(crate) fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
 fn run(config: &Config) -> anyhow::Result<()> {
-    let mut screen = AooScreenBuilder::new()
-        .open_device(&device(config))
-        .context("opening LCD")?;
-    screen.init().context("initialising LCD")?;
+    let mut screen = open_screen(config)?;
     let strings = render::i18n::I18n::load(config)?;
     let mut collector = Collector::start(config);
     let mut rotation = Rotation::new(Instant::now());

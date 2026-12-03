@@ -164,7 +164,7 @@ pub fn read_pool(pool: &str, label: &dyn Fn(&str) -> Option<String>) -> anyhow::
     if !list.success {
         bail!("zpool list failed");
     }
-    parse_pool(pool, &status.stdout, &list.stdout, super::unix_now(), label)
+    parse_pool(pool, &status.stdout, &list.stdout, crate::unix_now(), label)
 }
 
 /// Numbers in `zpool -j -p` output are strings; accept both forms.

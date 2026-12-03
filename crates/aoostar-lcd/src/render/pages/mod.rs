@@ -1,0 +1,616 @@
+//! Page layouts. Every page shares the status bar; bodies are tuned for
+//! legibility from a distance: few items, big numbers, colour only for state.
+
+mod dashboard;
+mod status_bar;
+mod takeover;
+
+use image::RgbImage;
+
+use crate::config::{Config, Tone};
+use crate::model::{DiskKind, Snapshot};
+
+use super::Page;
+use super::canvas::{Align, Area, Canvas, Style, fit};
+use super::i18n::I18n;
+use super::theme::{
+    BACKGROUND, DETAIL, LABEL, PANEL, TEXT, TITLE, TRACK, VALUE_XL, tone_color, tone_fill,
+};
+
+pub use takeover::shutdown_page;
+
+pub(super) const WIDTH: f32 = 960.0;
+pub(super) const HEIGHT: f32 = 376.0;
+pub(super) const MARGIN: f32 = 8.0;
+pub(super) const GAP: f32 = 8.0;
+pub(super) const BAR_HEIGHT: f32 = 64.0;
+pub(super) const BODY_TOP: f32 = BAR_HEIGHT + GAP;
+pub(super) const BODY_HEIGHT: f32 = HEIGHT - BODY_TOP - MARGIN;
+pub(super) const PAD: f32 = 18.0;
+pub(super) const RADIUS: f32 = 14.0;
+pub(super) const RIGHT_EDGE: f32 = WIDTH - MARGIN - PAD;
+/// One content inset for every panel header, derived from the page padding.
+pub(super) const HEADER_INSET: f32 = PAD;
+
+pub fn render(
+    page: Page,
+    snapshot: &Snapshot,
+    config: &Config,
+    now_unix: i64,
+    position: (usize, usize),
+    flash: bool,
+    strings: &I18n,
+) -> RgbImage {
+    let view = View {
+        snapshot,
+        config,
+        now: now_unix,
+        flash,
+        strings,
+    };
+    if page == Page::Alarm {
+        return takeover::alarm(&view).into_rgb();
+    }
+    if page == Page::Startup {
+        return takeover::startup(&view).into_rgb();
+    }
+    let mut canvas = Canvas::new(WIDTH as u32, HEIGHT as u32, BACKGROUND);
+    status_bar::draw(&mut canvas, &view, position);
+    match page {
+        Page::Alarm | Page::Startup => unreachable!("handled above"),
+        Page::Home => dashboard::home(&mut canvas, &view),
+        Page::Problems => dashboard::problems(&mut canvas, &view),
+        Page::Ci => dashboard::ci(&mut canvas, &view),
+        Page::Hdd => dashboard::hdd(&mut canvas, &view),
+        Page::Zfs => dashboard::zfs(&mut canvas, &view),
+        Page::Temps => dashboard::temps(&mut canvas, &view),
+        Page::Load => dashboard::load(&mut canvas, &view),
+        Page::Space => dashboard::space(&mut canvas, &view),
+    }
+    canvas.into_rgb()
+}
+
+pub(super) struct View<'a> {
+    pub snapshot: &'a Snapshot,
+    pub config: &'a Config,
+    pub now: i64,
+    /// Alarm blink phase; the caller flips it every frame.
+    pub flash: bool,
+    /// Localized UI strings for the configured language.
+    pub strings: &'a I18n,
+}
+
+impl View<'_> {
+    pub fn memory_used_percent(&self) -> Option<f32> {
+        let host = &self.snapshot.host;
+        (host.mem_total > 0).then(|| {
+            host.mem_total.saturating_sub(host.mem_available) as f32 * 100.0 / host.mem_total as f32
+        })
+    }
+
+    pub fn longest_pipeline_secs(&self) -> Option<i64> {
+        self.snapshot
+            .ci
+            .running
+            .iter()
+            .map(|pipeline| (self.now - pipeline.started_at).max(0))
+            .max()
+    }
+
+    pub fn ci_tone(&self, seconds: i64) -> Tone {
+        self.config
+            .thresholds
+            .ci_minutes
+            .classify(seconds.max(0) as f32 / 60.0)
+    }
+
+    pub fn hdd_temp_max(&self) -> Option<f32> {
+        self.snapshot
+            .disks
+            .iter()
+            .filter(|disk| disk.kind == DiskKind::Hdd)
+            .filter_map(|disk| disk.temp_c)
+            .reduce(f32::max)
+    }
+}
+
+// ------------------------------------------------------------ building blocks
+
+pub(super) struct Tile {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Tile {
+    pub fn grid(columns: usize, rows: usize, top: f32, height: f32) -> Vec<Self> {
+        let w = (WIDTH - 2.0 * MARGIN - GAP * (columns as f32 - 1.0)) / columns as f32;
+        let h = (height - GAP * (rows as f32 - 1.0)) / rows as f32;
+        (0..rows)
+            .flat_map(|row| {
+                (0..columns).map(move |column| Self {
+                    x: MARGIN + column as f32 * (w + GAP),
+                    y: top + row as f32 * (h + GAP),
+                    w,
+                    h,
+                })
+            })
+            .collect()
+    }
+
+    pub fn panel(&self, canvas: &mut Canvas) {
+        canvas.rounded_rect(self.x, self.y, self.w, self.h, RADIUS, PANEL);
+    }
+
+    pub fn inner(&self) -> f32 {
+        self.w - 2.0 * PAD
+    }
+}
+
+/// Big number with a smaller unit sharing its baseline, left aligned.
+fn value_with_unit(
+    canvas: &mut Canvas,
+    x: f32,
+    baseline: f32,
+    max_width: f32,
+    style: Style,
+    value: &str,
+    unit: &str,
+) {
+    let unit_style = LABEL.color(style.color);
+    let unit_width = if unit.is_empty() {
+        0.0
+    } else {
+        Canvas::measure(unit_style, unit) + 8.0
+    };
+    let (fitted, text) = fit(style, 40.0, max_width - unit_width, value);
+    let width = canvas.text(x, baseline, Align::Left, fitted, &text);
+    if !unit.is_empty() {
+        canvas.text(x + width + 8.0, baseline, Align::Left, unit_style, unit);
+    }
+}
+
+/// Wide headline tile: big value on the left (with a meter under it), label
+/// and two detail lines in a right-hand column so the width carries text.
+pub(super) struct Headline<'a> {
+    pub label: String,
+    pub value: String,
+    pub unit: &'a str,
+    pub tone: Tone,
+    pub lines: [String; 2],
+    pub meter: Option<(f32, Tone)>,
+}
+
+const HEADLINE_VALUE_WIDTH: f32 = 214.0;
+
+pub(super) fn headline(canvas: &mut Canvas, tile: &Tile, item: &Headline<'_>) {
+    tile.panel(canvas);
+    let x = tile.x + PAD;
+    // The meter keeps the same inset as the side padding, and the big value
+    // is ink-centered in the space above it.
+    let meter_y = tile.y + tile.h - PAD - 8.0;
+    let (above, below) = Canvas::ink_box(VALUE_XL, &item.value);
+    let value_baseline = tile.y + (meter_y - 14.0 - tile.y - above - below) / 2.0 + above;
+    value_with_unit(
+        canvas,
+        x - 3.0,
+        value_baseline,
+        HEADLINE_VALUE_WIDTH + 3.0,
+        VALUE_XL.color(tone_color(item.tone)),
+        &item.value,
+        item.unit,
+    );
+    if let Some((fraction, tone)) = item.meter {
+        canvas.meter(
+            Area::new(x, meter_y, HEADLINE_VALUE_WIDTH, 8.0),
+            fraction,
+            tone_fill(tone),
+            TRACK,
+        );
+    }
+
+    let column = x + HEADLINE_VALUE_WIDTH + 16.0;
+    let width = tile.x + tile.w - PAD - column;
+    let label_baseline = tile.y + 14.0 + Canvas::cap_height(LABEL);
+    canvas.text_fit(
+        column,
+        label_baseline,
+        Align::Left,
+        LABEL,
+        width,
+        &item.label,
+    );
+    // The column has room for larger detail text than the panel minimum.
+    let line_style = DETAIL.color(TEXT).size(42.0);
+    let mut baseline = label_baseline;
+    for line in &item.lines {
+        baseline += Canvas::cap_height(line_style) + 14.0;
+        if !line.is_empty() {
+            canvas.text_fit(column, baseline, Align::Left, line_style, width, line);
+        }
+    }
+}
+
+pub(super) fn empty_message(canvas: &mut Canvas, text: &str) {
+    let style = TITLE.color(super::theme::MUTED);
+    canvas.text(
+        WIDTH / 2.0,
+        cap_center_baseline(BODY_TOP, BODY_HEIGHT, style),
+        Align::Center,
+        style,
+        text,
+    );
+}
+
+/// A panel row card; `accent` draws the colored stripe on the left edge.
+pub(super) fn card(
+    canvas: &mut Canvas,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    accent: Option<super::theme::Rgb>,
+) {
+    canvas.rounded_rect(x, y, w, h, RADIUS, PANEL);
+    if let Some(color) = accent {
+        canvas.rounded_rect(x, y, 12.0, h, 6.0, color);
+    }
+}
+
+/// Baseline centred vertically by cap height inside `y..y+h`.
+pub(super) fn cap_center_baseline(y: f32, h: f32, style: Style) -> f32 {
+    y + h / 2.0 + Canvas::cap_height(style) / 2.0
+}
+
+/// Baseline of a single line whose ink box is centered in a row: pixel
+/// symmetry regardless of descenders or digit overshoot.
+pub(super) fn center_baseline(y: f32, h: f32, style: Style, text: &str) -> f32 {
+    let (above, below) = Canvas::ink_box(style, text);
+    y + (h - above - below) / 2.0 + above
+}
+
+/// Baseline of a row where two styles share one baseline: centered by the
+/// taller ink box of the two (ZFS pool rows: name + details).
+pub(super) fn center_baseline_pair(
+    y: f32,
+    h: f32,
+    first: Style,
+    first_text: &str,
+    second: Style,
+    second_text: &str,
+) -> f32 {
+    let (fa, fb) = Canvas::ink_box(first, first_text);
+    let (sa, sb) = Canvas::ink_box(second, second_text);
+    let (above, below) = (fa.max(sa), fb.max(sb));
+    y + (h - above - below) / 2.0 + above
+}
+
+/// Baselines of a title-over-detail block, ink box centered in the row.
+pub(super) fn two_line_baselines(
+    y: f32,
+    h: f32,
+    title: Style,
+    title_text: &str,
+    detail: Style,
+    detail_text: &str,
+    gap: f32,
+) -> (f32, f32) {
+    let (ta, _) = Canvas::ink_box(title, title_text);
+    let (da, db) = Canvas::ink_box(detail, detail_text);
+    let block = ta + gap + da + db;
+    let top = y + (h - block) / 2.0;
+    (top + ta, top + ta + gap + da)
+}
+
+/// Rows of equal height filling `top..HEIGHT - MARGIN`.
+pub(super) fn rows(top: f32, count: usize, gap: f32) -> (f32, impl Fn(usize) -> f32) {
+    let count = count.max(1);
+    let height = (HEIGHT - MARGIN - top - gap * (count as f32 - 1.0)) / count as f32;
+    (height, move |index: usize| {
+        top + index as f32 * (height + gap)
+    })
+}
+
+pub(super) fn row_panel(canvas: &mut Canvas, y: f32, height: f32) {
+    canvas.rounded_rect(MARGIN, y, WIDTH - 2.0 * MARGIN, height, 10.0, PANEL);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collect::systemd::Target;
+    use crate::model::{Problem, ProblemClass, Severity};
+    use crate::render::theme::Rgb;
+    use crate::shutdown::Progress;
+
+    fn config() -> Config {
+        Config::parse(include_str!("../../../../../config.example.toml")).unwrap()
+    }
+
+    #[test]
+    fn phase_pages_render_at_display_size() {
+        let progress = Progress {
+            total: 13,
+            stopped: 5,
+            pending: vec!["immich".into(), "gitea".into()],
+            failed: vec!["docker".into()],
+        };
+        let frame = shutdown_page(
+            Target::Reboot,
+            &I18n::english(),
+            &progress,
+            true,
+            Some(9),
+            41,
+            false,
+        );
+        assert_eq!(frame.dimensions(), asterctl_lcd::DISPLAY_SIZE);
+
+        let done = shutdown_page(
+            Target::Poweroff,
+            &I18n::russian(),
+            &Progress::default(),
+            true,
+            Some(0),
+            55,
+            true,
+        );
+        assert_eq!(done.dimensions(), asterctl_lcd::DISPLAY_SIZE);
+
+        // Overflow of the service list.
+        let many = Progress {
+            total: 13,
+            stopped: 2,
+            pending: (0..8).map(|index| format!("svc{index}")).collect(),
+            failed: Vec::new(),
+        };
+        let frame = shutdown_page(
+            Target::Reboot,
+            &I18n::english(),
+            &many,
+            true,
+            None,
+            10,
+            false,
+        );
+        assert_eq!(frame.dimensions(), asterctl_lcd::DISPLAY_SIZE);
+    }
+
+    #[test]
+    fn startup_page_renders_at_display_size() {
+        let config = config();
+        let mut snapshot = Snapshot::default();
+        snapshot.host.uptime_secs = Some(47);
+        snapshot.services = (0..8)
+            .map(|index| crate::model::ServiceStatus {
+                subject: format!("svc{index}"),
+                active: index == 7,
+            })
+            .collect();
+        let frame = render(
+            Page::Startup,
+            &snapshot,
+            &config,
+            0,
+            (0, 1),
+            true,
+            &I18n::english(),
+        );
+        assert_eq!(frame.dimensions(), asterctl_lcd::DISPLAY_SIZE);
+    }
+
+    #[test]
+    fn alarm_overflow_uses_localized_more_string() {
+        let config = config();
+        let mut snapshot = Snapshot::default();
+        for index in 0..14 {
+            snapshot.health.problems.push(Problem {
+                class: ProblemClass::Outage,
+                severity: Severity::Critical,
+                subject: format!("svc{index}"),
+                ..Problem::default()
+            });
+        }
+        // Renders in both English and Russian without hardcoded language leakage.
+        let en = render(
+            Page::Alarm,
+            &snapshot,
+            &config,
+            0,
+            (0, 1),
+            true,
+            &I18n::english(),
+        );
+        let ru = render(
+            Page::Alarm,
+            &snapshot,
+            &config,
+            0,
+            (0, 1),
+            true,
+            &I18n::russian(),
+        );
+        assert_eq!(en.dimensions(), asterctl_lcd::DISPLAY_SIZE);
+        assert_eq!(ru.dimensions(), asterctl_lcd::DISPLAY_SIZE);
+        assert_ne!(en.as_raw(), ru.as_raw());
+    }
+
+    // ------------------------------------------------- pixel-perfect checks
+
+    /// Rows of `panel`-colored pixels along a vertical scan line.
+    fn panel_runs(img: &image::RgbImage, x: u32, panel: Rgb) -> Vec<(u32, u32)> {
+        let mut runs = Vec::new();
+        let mut start = None;
+        for y in 0..img.height() {
+            let px = img.get_pixel(x, y).0;
+            let is_panel = (i32::from(px[0]) - i32::from(panel.0)).abs() < 12
+                && (i32::from(px[1]) - i32::from(panel.1)).abs() < 12
+                && (i32::from(px[2]) - i32::from(panel.2)).abs() < 12;
+            if is_panel && start.is_none() {
+                start = Some(y);
+            } else if !is_panel && let Some(s) = start {
+                runs.push((s, y - 1));
+                start = None;
+            }
+        }
+        if let Some(s) = start {
+            runs.push((s, img.height() - 1));
+        }
+        runs.into_iter().filter(|(a, b)| b - a > 20).collect()
+    }
+
+    /// First and last row with ink (non-panel pixels) inside a card region.
+    fn ink_span(img: &image::RgbImage, x0: u32, x1: u32, y0: u32, y1: u32) -> (u32, u32) {
+        let panel = PANEL;
+        let mut top = u32::MAX;
+        let mut bottom = 0;
+        for y in y0..=y1 {
+            for x in x0..x1 {
+                let px = img.get_pixel(x, y).0;
+                let diff = (i32::from(px[0]) - i32::from(panel.0))
+                    .abs()
+                    .max((i32::from(px[1]) - i32::from(panel.1)).abs())
+                    .max((i32::from(px[2]) - i32::from(panel.2)).abs());
+                if diff > 60 {
+                    top = top.min(y);
+                    bottom = bottom.max(y);
+                }
+            }
+        }
+        (top, bottom)
+    }
+
+    fn assert_rows_symmetric(img: &image::RgbImage, scan_x: u32, ink_x0: u32, ink_x1: u32) {
+        for (y0, y1) in panel_runs(img, scan_x, PANEL) {
+            let (top, bottom) = ink_span(img, ink_x0, ink_x1, y0 + 2, y1 - 2);
+            assert!(
+                top != u32::MAX,
+                "no ink in card {y0}..{y1} at scan {scan_x}"
+            );
+            let upper = top - y0;
+            let lower = y1 - bottom;
+            assert!(
+                (upper as i32 - lower as i32).abs() <= 2,
+                "card {y0}..{y1}: top pad {upper} != bottom pad {lower}"
+            );
+        }
+    }
+
+    #[test]
+    fn problems_rows_are_pixel_symmetric() {
+        let config = config();
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../fixtures/busy.json")).unwrap();
+        snapshot.host.uptime_secs = Some(90);
+        let img = render(
+            Page::Problems,
+            &snapshot,
+            &config,
+            0,
+            (1, 10),
+            true,
+            &I18n::english(),
+        );
+        assert_rows_symmetric(&img, 30, MARGIN as u32 + 40, 900);
+    }
+
+    #[test]
+    fn phase_rows_are_pixel_symmetric() {
+        let config = config();
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../fixtures/boot.json")).unwrap();
+        snapshot.host.uptime_secs = Some(47);
+        let img = render(
+            Page::Startup,
+            &snapshot,
+            &config,
+            0,
+            (0, 1),
+            true,
+            &I18n::english(),
+        );
+        assert_rows_symmetric(&img, 385, 395, 940);
+    }
+
+    #[test]
+    fn home_meter_keeps_panel_padding() {
+        let config = config();
+        let snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../fixtures/healthy.json")).unwrap();
+        let img = render(
+            Page::Home,
+            &snapshot,
+            &config,
+            0,
+            (0, 10),
+            true,
+            &I18n::english(),
+        );
+        // The tile grid is known: 2x2 below the status bar.
+        let tile_h = (BODY_HEIGHT - GAP) / 2.0;
+        let tiles = [
+            (BODY_TOP as u32, (BODY_TOP + tile_h) as u32),
+            (
+                (BODY_TOP + tile_h + GAP) as u32,
+                (BODY_TOP + 2.0 * tile_h + GAP) as u32,
+            ),
+        ];
+        for (y0, y1) in tiles {
+            // The meter track differs from the panel; find its last row.
+            let track = TRACK;
+            let mut meter_bottom = 0;
+            for y in (y1 - 40)..=y1 {
+                let px = img.get_pixel(150, y).0;
+                let diff = (i32::from(px[0]) - i32::from(track.0))
+                    .abs()
+                    .max((i32::from(px[1]) - i32::from(track.1)).abs())
+                    .max((i32::from(px[2]) - i32::from(track.2)).abs());
+                if diff < 8 {
+                    meter_bottom = meter_bottom.max(y);
+                }
+            }
+            assert!(meter_bottom > 0, "no meter in tile {y0}..{y1}");
+            let inset = y1 - meter_bottom;
+            assert!(
+                (inset as i32 - PAD as i32).abs() <= 1,
+                "meter bottom inset {inset} != PAD {PAD}"
+            );
+        }
+    }
+
+    #[test]
+    fn clock_applies_offset_and_wraps_midnight() {
+        assert_eq!(status_bar::clock_text(86_399, 0), "23:59");
+        assert_eq!(status_bar::clock_text(22 * 3600, 180), "01:00");
+    }
+
+    #[test]
+    fn dataset_traffic_names_its_direction() {
+        const MB: u64 = 1024 * 1024;
+        let s = I18n::russian();
+        assert_eq!(dashboard::read_write(&s, 76 * MB, 0), "чтение 76");
+        assert_eq!(dashboard::read_write(&s, 10_000, 120 * MB), "запись 120");
+        assert_eq!(
+            dashboard::read_write(&s, 5 * MB, 3 * MB),
+            "чтение 5, запись 3"
+        );
+        assert_eq!(
+            dashboard::read_write(&I18n::english(), 76 * MB, 0),
+            "read 76"
+        );
+    }
+
+    #[test]
+    fn units_split_from_formatted_sizes() {
+        assert_eq!(I18n::russian().split_unit("68 ГБ"), ("68".to_owned(), "ГБ"));
+        assert_eq!(
+            I18n::russian().split_unit("6.8 ТБ"),
+            ("6.8".to_owned(), "ТБ")
+        );
+        assert_eq!(
+            I18n::english().split_unit("6.8 TB"),
+            ("6.8".to_owned(), "TB")
+        );
+    }
+}

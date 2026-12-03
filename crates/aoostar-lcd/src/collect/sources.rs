@@ -4,8 +4,7 @@
 //! runs on the worker thread with no locks held (HTTP calls, child
 //! processes), [`SlowSource::commit`] moves the staged outcome into the
 //! shared [`Slots`] under a short lock, so `Collector::snapshot` never waits
-//! for I/O. Adding a source means writing one adapter and listing it in
-//! [`Sources::adapters`].
+//! for I/O. Adding a source means wiring one adapter into [`Sources`].
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -17,9 +16,17 @@ use super::gpu;
 use super::prometheus::{self, Queue};
 use super::smart::{self, SmartInfo};
 use super::systemd::{self, SystemdState};
-use super::zfs::{self};
+use super::zfs;
 use crate::config::Config;
 use crate::model::{DiskKind, Gpu, Pool};
+
+const DOCKER_INTERVAL: Duration = Duration::from_secs(5);
+const SYSTEMD_INTERVAL: Duration = Duration::from_secs(5);
+const GPU_INTERVAL: Duration = Duration::from_secs(5);
+const ALERTS_INTERVAL: Duration = Duration::from_secs(15);
+const POOLS_INTERVAL: Duration = Duration::from_secs(30);
+const QUEUE_INTERVAL: Duration = Duration::from_secs(30);
+const SMART_INTERVAL: Duration = Duration::from_secs(60);
 
 fn describe(error: anyhow::Error) -> String {
     format!("{error:#}")
@@ -67,7 +74,7 @@ impl<T> Cached<T> {
         self.error.as_deref()
     }
 
-    fn has_value(&self) -> bool {
+    const fn has_value(&self) -> bool {
         self.value.is_some()
     }
 }
@@ -87,45 +94,45 @@ pub struct Slots {
 
 impl Slots {
     pub fn docker(&self, now: Instant) -> Option<&DockerState> {
-        self.docker.fresh(now, DockerSource::INTERVAL)
+        self.docker.fresh(now, DOCKER_INTERVAL)
     }
 
     pub fn systemd(&self, now: Instant) -> Option<&SystemdState> {
-        self.systemd.fresh(now, SystemdSource::INTERVAL)
+        self.systemd.fresh(now, SYSTEMD_INTERVAL)
     }
 
     pub fn gpu(&self, now: Instant) -> Option<&Gpu> {
-        self.gpu.fresh(now, GpuSource::INTERVAL)
+        self.gpu.fresh(now, GPU_INTERVAL)
     }
 
     pub fn alerts(&self, now: Instant) -> Option<&Vec<Alert>> {
-        self.alerts.fresh(now, AlertsSource::INTERVAL)
+        self.alerts.fresh(now, ALERTS_INTERVAL)
     }
 
     pub fn alerts_error(&self) -> Option<&str> {
         self.alerts.error()
     }
 
-    pub fn alerts_ever_fetched(&self) -> bool {
+    pub const fn alerts_ever_fetched(&self) -> bool {
         self.alerts.has_value()
     }
 
     pub fn queue(&self, now: Instant) -> Option<&Queue> {
-        self.queue.fresh(now, QueueSource::INTERVAL)
+        self.queue.fresh(now, QUEUE_INTERVAL)
     }
 
     pub fn pools(&self, now: Instant) -> Option<&Vec<Pool>> {
-        self.pools.fresh(now, PoolsSource::INTERVAL)
+        self.pools.fresh(now, POOLS_INTERVAL)
     }
 
     pub fn smart(&self, key: &str, now: Instant) -> Option<&SmartInfo> {
         let cached = self.smart.get(key)?;
-        cached.fresh(now, SmartSource::INTERVAL)
+        cached.fresh(now, SMART_INTERVAL)
     }
 }
 
 /// One slow source: fetches on the worker thread, commits into [`Slots`].
-pub(crate) trait SlowSource {
+pub trait SlowSource {
     /// Whether the configuration enables this source.
     fn applies(&self, _config: &Config) -> bool {
         true
@@ -141,214 +148,73 @@ pub(crate) trait SlowSource {
     fn commit(&mut self, slots: &mut Slots);
 }
 
-// ------------------------------------------------------------------ docker
+// ------------------------------------------------------------ generic polling
 
-pub struct DockerSource {
-    docker: Docker,
-    staged: Option<Result<DockerState, String>>,
+/// Stateless slow source that runs a function and commits into one [`Cached`] slot.
+struct PollingSource<T> {
+    interval: Duration,
+    applies: fn(&Config) -> bool,
+    fetch: fn(&Config) -> anyhow::Result<T>,
+    commit: fn(&mut Slots, Result<T, String>),
+    staged: Option<Result<T, String>>,
 }
 
-impl DockerSource {
-    pub const INTERVAL: Duration = Duration::from_secs(5);
-
-    pub fn new(config: &Config) -> Self {
+impl<T> PollingSource<T> {
+    const fn new(
+        interval: Duration,
+        applies: fn(&Config) -> bool,
+        fetch: fn(&Config) -> anyhow::Result<T>,
+        commit: fn(&mut Slots, Result<T, String>),
+    ) -> Self {
         Self {
-            docker: Docker::new(&config.services.docker_socket),
+            interval,
+            applies,
+            fetch,
+            commit,
             staged: None,
         }
     }
 }
 
-impl SlowSource for DockerSource {
-    fn interval(&self) -> Duration {
-        Self::INTERVAL
-    }
-
-    fn fetch(&mut self, _config: &Config) {
-        self.staged = Some(self.docker.refresh().map_err(describe));
-    }
-
-    fn commit(&mut self, slots: &mut Slots) {
-        if let Some(result) = self.staged.take() {
-            slots.docker.record(result);
-        }
-    }
-}
-
-// ----------------------------------------------------------------- systemd
-
-pub struct SystemdSource {
-    staged: Option<Result<SystemdState, String>>,
-}
-
-impl SystemdSource {
-    pub const INTERVAL: Duration = Duration::from_secs(5);
-
-    pub fn new() -> Self {
-        Self { staged: None }
-    }
-}
-
-impl Default for SystemdSource {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl SlowSource for SystemdSource {
-    fn interval(&self) -> Duration {
-        Self::INTERVAL
-    }
-
-    fn fetch(&mut self, config: &Config) {
-        self.staged = Some(systemd::read(&config.services).map_err(describe));
-    }
-
-    fn commit(&mut self, slots: &mut Slots) {
-        if let Some(result) = self.staged.take() {
-            slots.systemd.record(result);
-        }
-    }
-}
-
-// ---------------------------------------------------------------------- gpu
-
-pub struct GpuSource {
-    staged: Option<Result<Gpu, String>>,
-}
-
-impl GpuSource {
-    pub const INTERVAL: Duration = Duration::from_secs(5);
-
-    pub fn new() -> Self {
-        Self { staged: None }
-    }
-}
-
-impl Default for GpuSource {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl SlowSource for GpuSource {
-    fn interval(&self) -> Duration {
-        Self::INTERVAL
-    }
-
-    fn fetch(&mut self, _config: &Config) {
-        self.staged = Some(gpu::read().map_err(describe));
-    }
-
-    fn commit(&mut self, slots: &mut Slots) {
-        if let Some(result) = self.staged.take() {
-            slots.gpu.record(result);
-        }
-    }
-}
-
-// ------------------------------------------------------------------- alerts
-
-pub struct AlertsSource {
-    staged: Option<Result<Vec<Alert>, FetchError>>,
-}
-
-impl AlertsSource {
-    pub const INTERVAL: Duration = Duration::from_secs(15);
-
-    pub fn new() -> Self {
-        Self { staged: None }
-    }
-}
-
-impl Default for AlertsSource {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl SlowSource for AlertsSource {
+impl<T> SlowSource for PollingSource<T> {
     fn applies(&self, config: &Config) -> bool {
-        config.alerts.is_some()
+        (self.applies)(config)
     }
 
     fn interval(&self) -> Duration {
-        Self::INTERVAL
+        self.interval
     }
 
     fn fetch(&mut self, config: &Config) {
-        let Some(alerts_config) = &config.alerts else {
-            return;
-        };
-        self.staged = Some(alerts::fetch(alerts_config));
-    }
-
-    fn commit(&mut self, slots: &mut Slots) {
-        let Some(result) = self.staged.take() else {
-            return;
-        };
-        match result {
-            Ok(list) => slots.alerts.record(Ok(list)),
-            Err(FetchError::NoToken) => {
-                slots.alerts.record_hard_failure(NO_TOKEN.to_owned());
-            }
-            Err(error @ FetchError::Failed(_)) => slots.alerts.record(Err(error.reason())),
-        }
-    }
-}
-
-// -------------------------------------------------------------------- pools
-
-pub struct PoolsSource {
-    staged: Option<Result<Vec<Pool>, String>>,
-}
-
-impl PoolsSource {
-    pub const INTERVAL: Duration = Duration::from_secs(30);
-
-    pub fn new() -> Self {
-        Self { staged: None }
-    }
-}
-
-impl Default for PoolsSource {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl SlowSource for PoolsSource {
-    fn applies(&self, config: &Config) -> bool {
-        config.zfs.is_some()
-    }
-
-    fn interval(&self) -> Duration {
-        Self::INTERVAL
-    }
-
-    fn fetch(&mut self, config: &Config) {
-        let Some(zfs_config) = &config.zfs else {
-            return;
-        };
-        let labels = disk_labels(config);
-        let label = |path: &str| {
-            block_device_of(Path::new(path)).and_then(|disk| labels.get(&disk).cloned())
-        };
-        self.staged = Some(
-            zfs_config
-                .pools
-                .iter()
-                .map(|pool| zfs::read_pool(pool, &label))
-                .collect::<anyhow::Result<Vec<_>>>()
-                .map_err(describe),
-        );
+        self.staged = Some((self.fetch)(config).map_err(describe));
     }
 
     fn commit(&mut self, slots: &mut Slots) {
         if let Some(result) = self.staged.take() {
-            slots.pools.record(result);
+            (self.commit)(slots, result);
         }
     }
+}
+
+fn fetch_pools(config: &Config) -> anyhow::Result<Vec<Pool>> {
+    let Some(zfs_config) = &config.zfs else {
+        return Ok(Vec::new());
+    };
+    let labels = disk_labels(config);
+    let label =
+        |path: &str| block_device_of(Path::new(path)).and_then(|disk| labels.get(&disk).cloned());
+    zfs_config
+        .pools
+        .iter()
+        .map(|pool| zfs::read_pool(pool, &label))
+        .collect()
+}
+
+fn fetch_queue(config: &Config) -> anyhow::Result<Queue> {
+    let Some(url) = &config.ci.prometheus_url else {
+        return Ok(Queue::default());
+    };
+    prometheus::fetch(url)
 }
 
 /// Kernel block-device name (`sdb`) -> configured disk label (`H2`).
@@ -376,67 +242,76 @@ fn block_device_of(path: &Path) -> Option<String> {
     Some(name)
 }
 
-// -------------------------------------------------------------------- queue
+// ----------------------------------------------------- stateful / custom ones
 
-pub struct QueueSource {
-    staged: Option<Result<Queue, String>>,
+struct DockerSource {
+    docker: Docker,
+    staged: Option<Result<DockerState, String>>,
 }
 
-impl QueueSource {
-    pub const INTERVAL: Duration = Duration::from_secs(30);
-
-    pub fn new() -> Self {
-        Self { staged: None }
-    }
-}
-
-impl Default for QueueSource {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl SlowSource for QueueSource {
-    fn applies(&self, config: &Config) -> bool {
-        config.ci.prometheus_url.is_some()
-    }
-
-    fn interval(&self) -> Duration {
-        Self::INTERVAL
-    }
-
-    fn fetch(&mut self, config: &Config) {
-        let Some(url) = &config.ci.prometheus_url else {
-            return;
-        };
-        self.staged = Some(prometheus::fetch(url).map_err(describe));
-    }
-
-    fn commit(&mut self, slots: &mut Slots) {
-        if let Some(result) = self.staged.take() {
-            slots.queue.record(result);
+impl DockerSource {
+    fn new(config: &Config) -> Self {
+        Self {
+            docker: Docker::new(&config.services.docker_socket),
+            staged: None,
         }
     }
 }
 
-// -------------------------------------------------------------------- smart
+impl SlowSource for DockerSource {
+    fn interval(&self) -> Duration {
+        DOCKER_INTERVAL
+    }
 
-pub struct SmartSource {
+    fn fetch(&mut self, _config: &Config) {
+        self.staged = Some(self.docker.refresh().map_err(describe));
+    }
+
+    fn commit(&mut self, slots: &mut Slots) {
+        if let Some(result) = self.staged.take() {
+            slots.docker.record(result);
+        }
+    }
+}
+
+#[derive(Default)]
+struct AlertsSource {
+    staged: Option<Result<Vec<Alert>, FetchError>>,
+}
+
+impl SlowSource for AlertsSource {
+    fn applies(&self, config: &Config) -> bool {
+        config.alerts.is_some()
+    }
+
+    fn interval(&self) -> Duration {
+        ALERTS_INTERVAL
+    }
+
+    fn fetch(&mut self, config: &Config) {
+        let Some(alerts_config) = &config.alerts else {
+            return;
+        };
+        self.staged = Some(alerts::fetch(alerts_config));
+    }
+
+    fn commit(&mut self, slots: &mut Slots) {
+        let Some(result) = self.staged.take() else {
+            return;
+        };
+        match result {
+            Ok(list) => slots.alerts.record(Ok(list)),
+            Err(FetchError::NoToken) => {
+                slots.alerts.record_hard_failure(NO_TOKEN.to_owned());
+            }
+            Err(error @ FetchError::Failed(_)) => slots.alerts.record(Err(error.reason())),
+        }
+    }
+}
+
+#[derive(Default)]
+struct SmartSource {
     staged: Vec<(String, Result<SmartInfo, String>)>,
-}
-
-impl SmartSource {
-    pub const INTERVAL: Duration = Duration::from_secs(60);
-
-    pub fn new() -> Self {
-        Self { staged: Vec::new() }
-    }
-}
-
-impl Default for SmartSource {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl SlowSource for SmartSource {
@@ -445,7 +320,7 @@ impl SlowSource for SmartSource {
     }
 
     fn interval(&self) -> Duration {
-        Self::INTERVAL
+        SMART_INTERVAL
     }
 
     fn fetch(&mut self, config: &Config) {
@@ -475,29 +350,51 @@ impl SlowSource for SmartSource {
 /// network calls never delay them.
 pub struct Sources {
     docker: DockerSource,
-    systemd: SystemdSource,
-    gpu: GpuSource,
+    systemd: PollingSource<SystemdState>,
+    gpu: PollingSource<Gpu>,
     alerts: AlertsSource,
-    pools: PoolsSource,
-    queue: QueueSource,
+    pools: PollingSource<Vec<Pool>>,
+    queue: PollingSource<Queue>,
     smart: SmartSource,
 }
 
 impl Sources {
+    pub const COUNT: usize = 7;
+
     pub fn new(config: &Config) -> Self {
         Self {
             docker: DockerSource::new(config),
-            systemd: SystemdSource::new(),
-            gpu: GpuSource::new(),
-            alerts: AlertsSource::new(),
-            pools: PoolsSource::new(),
-            queue: QueueSource::new(),
-            smart: SmartSource::new(),
+            systemd: PollingSource::new(
+                SYSTEMD_INTERVAL,
+                |_| true,
+                |c| systemd::read(&c.services),
+                |s, r| s.systemd.record(r),
+            ),
+            gpu: PollingSource::new(
+                GPU_INTERVAL,
+                |_| true,
+                |_| gpu::read(),
+                |s, r| s.gpu.record(r),
+            ),
+            alerts: AlertsSource::default(),
+            pools: PollingSource::new(
+                POOLS_INTERVAL,
+                |c| c.zfs.is_some(),
+                fetch_pools,
+                |s, r| s.pools.record(r),
+            ),
+            queue: PollingSource::new(
+                QUEUE_INTERVAL,
+                |c| c.ci.prometheus_url.is_some(),
+                fetch_queue,
+                |s, r| s.queue.record(r),
+            ),
+            smart: SmartSource::default(),
         }
     }
 
     /// The adapters in refresh-priority order.
-    pub fn adapters(&mut self) -> [&mut dyn SlowSource; 7] {
+    pub fn adapters(&mut self) -> [&mut dyn SlowSource; Self::COUNT] {
         [
             &mut self.docker,
             &mut self.systemd,
@@ -541,13 +438,25 @@ mod tests {
 
     #[test]
     fn intervals_match_the_documented_ones() {
-        assert_eq!(DockerSource::INTERVAL, Duration::from_secs(5));
-        assert_eq!(SystemdSource::INTERVAL, Duration::from_secs(5));
-        assert_eq!(GpuSource::INTERVAL, Duration::from_secs(5));
-        assert_eq!(AlertsSource::INTERVAL, Duration::from_secs(15));
-        assert_eq!(PoolsSource::INTERVAL, Duration::from_secs(30));
-        assert_eq!(QueueSource::INTERVAL, Duration::from_secs(30));
-        assert_eq!(SmartSource::INTERVAL, Duration::from_secs(60));
+        let example = config(include_str!("../../../../config.example.toml"));
+        let mut sources = Sources::new(&example);
+        let intervals: Vec<Duration> = sources
+            .adapters()
+            .iter()
+            .map(|adapter| adapter.interval())
+            .collect();
+        assert_eq!(
+            intervals,
+            [
+                Duration::from_secs(5),
+                Duration::from_secs(5),
+                Duration::from_secs(5),
+                Duration::from_secs(15),
+                Duration::from_secs(30),
+                Duration::from_secs(30),
+                Duration::from_secs(60),
+            ]
+        );
     }
 
     #[test]
@@ -572,7 +481,7 @@ mod tests {
              [zfs]\npools = [\"tank\"]\n[ci]\nprometheus_url = \"http://prom\"\n",
         );
         let mut sources = Sources::new(&full);
-        assert_eq!(sources.applies(&full), vec![true; 7]);
+        assert_eq!(sources.applies(&full), vec![true; Sources::COUNT]);
     }
 
     #[test]

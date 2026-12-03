@@ -12,7 +12,7 @@ use super::proc;
 
 const SMARTCTL_TIMEOUT: Duration = Duration::from_secs(5);
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SmartInfo {
     pub temp_c: Option<f32>,
     pub self_test: Option<SelfTest>,

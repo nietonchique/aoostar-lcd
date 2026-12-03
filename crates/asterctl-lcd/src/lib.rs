@@ -20,34 +20,64 @@ pub trait ToRgb565 {
 
     /// Convert a single RGB 888 pixel to 16 bit RGB 565 format.
     fn convert_rgb(&self, r: u8, g: u8, b: u8) -> u16 {
-        ((r & 248) as u16) << 8 | ((g & 252) as u16) << 3 | ((b as u16) >> 3)
+        rgb888_to_rgb565(r, g, b)
     }
 }
 
-// TODO quick & dirty approach for converting RgbImage & RgbaImage to RGB 565.
-//      There should be a more generic way, maybe with PixelEnumerator...
+#[inline]
+const fn rgb888_to_rgb565(r: u8, g: u8, b: u8) -> u16 {
+    ((r & 248) as u16) << 8 | ((g & 252) as u16) << 3 | ((b as u16) >> 3)
+}
+
+fn encode_rgb565_le(
+    width: u32,
+    height: u32,
+    pixels: impl Iterator<Item = (u8, u8, u8)>,
+) -> BytesMut {
+    let mut out = BytesMut::with_capacity(width as usize * height as usize * 2);
+    for (r, g, b) in pixels {
+        out.put_u16_le(rgb888_to_rgb565(r, g, b));
+    }
+    out
+}
+
 impl ToRgb565 for &RgbImage {
     fn to_rgb565_le(&self) -> BytesMut {
-        let mut img_rgb565 =
-            BytesMut::with_capacity(self.width() as usize * self.height() as usize * 2);
-
-        for (_x, _y, pixel) in self.enumerate_pixels() {
-            img_rgb565.put_u16_le(self.convert_rgb(pixel.0[0], pixel.0[1], pixel.0[2]));
-        }
-
-        img_rgb565
+        encode_rgb565_le(
+            self.width(),
+            self.height(),
+            self.pixels().map(|p| (p.0[0], p.0[1], p.0[2])),
+        )
     }
 }
 
 impl ToRgb565 for &RgbaImage {
     fn to_rgb565_le(&self) -> BytesMut {
-        let mut img_rgb565 =
-            BytesMut::with_capacity(self.width() as usize * self.height() as usize * 2);
+        encode_rgb565_le(
+            self.width(),
+            self.height(),
+            self.pixels().map(|p| (p.0[0], p.0[1], p.0[2])),
+        )
+    }
+}
 
-        for (_x, _y, pixel) in self.enumerate_pixels() {
-            img_rgb565.put_u16_le(self.convert_rgb(pixel.0[0], pixel.0[1], pixel.0[2]));
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgb, Rgba};
 
-        img_rgb565
+    #[test]
+    fn rgb_and_rgba_encode_identical_rgb565_le() {
+        let mut rgb = RgbImage::new(2, 1);
+        rgb.put_pixel(0, 0, Rgb([0xFF, 0x00, 0x00])); // red -> 0xF800
+        rgb.put_pixel(1, 0, Rgb([0x00, 0xFF, 0x00])); // green -> 0x07E0
+
+        let mut rgba = RgbaImage::new(2, 1);
+        rgba.put_pixel(0, 0, Rgba([0xFF, 0x00, 0x00, 0x80]));
+        rgba.put_pixel(1, 0, Rgba([0x00, 0xFF, 0x00, 0xFF]));
+
+        let expected: &[u8] = &[0x00, 0xF8, 0xE0, 0x07];
+        assert_eq!((&rgb).to_rgb565_le().as_ref(), expected);
+        assert_eq!((&rgba).to_rgb565_le().as_ref(), expected);
     }
 }

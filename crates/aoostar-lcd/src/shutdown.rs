@@ -11,7 +11,6 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use asterctl_lcd::AooScreenBuilder;
 
 use crate::collect::{docker, systemd};
 use crate::config::Config;
@@ -53,29 +52,13 @@ pub fn progress(state: &systemd::SystemdState) -> Progress {
     }
 }
 
-fn screen(config: &Config) -> anyhow::Result<asterctl_lcd::AooScreen> {
-    let mut screen = AooScreenBuilder::new()
-        .open_device(&crate::device(config))
-        .context("opening LCD")?;
-    screen.init().context("initialising LCD")?;
-    Ok(screen)
-}
-
-fn switch_off(config: &Config) -> anyhow::Result<()> {
-    AooScreenBuilder::new()
-        .open_device(&crate::device(config))
-        .context("opening LCD")?
-        .off()
-        .context("switching LCD off")
-}
-
 pub fn run(config: &Config, max_secs: u64) -> anyhow::Result<()> {
     let Some(target) = systemd::shutdown_target() else {
         // Nothing is shutting down: a manual stop or a deploy restart.
-        return switch_off(config);
+        return crate::switch_off(config);
     };
     let strings = crate::render::i18n::I18n::load(config)?;
-    let mut screen = screen(config)?;
+    let mut screen = crate::open_screen(config)?;
     let started = Instant::now();
     let deadline = started + Duration::from_secs(max_secs);
     let mut last = Progress::default();

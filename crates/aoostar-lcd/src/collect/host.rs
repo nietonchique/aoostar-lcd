@@ -26,17 +26,19 @@ pub fn parse_proc_stat(text: &str) -> Option<(CpuTimes, usize)> {
         if !rest.starts_with(char::is_whitespace) {
             continue;
         }
-        let fields: Vec<u64> = rest
-            .split_whitespace()
-            .map(|field| field.parse().unwrap_or(0))
-            .collect();
-        if fields.len() < 4 {
+        let mut values = [0u64; 8];
+        let mut count = 0usize;
+        for field in rest.split_whitespace().take(8) {
+            values[count] = field.parse().unwrap_or(0);
+            count += 1;
+        }
+        if count < 4 {
             return None;
         }
         // user nice system idle iowait irq softirq steal; guest time is
         // already part of user/nice.
-        let total: u64 = fields.iter().take(8).sum();
-        let idle = fields[3] + fields.get(4).copied().unwrap_or(0);
+        let total: u64 = values[..count].iter().sum();
+        let idle = values[3] + values[4];
         aggregate = Some(CpuTimes { total, idle });
     }
     aggregate.map(|times| (times, cpus.max(1)))
@@ -182,8 +184,8 @@ ctxt 99999\n";
     fn proc_stat_totals_and_cpu_count() {
         let (times, cpus) = parse_proc_stat(STAT).unwrap();
         assert_eq!(cpus, 2);
-        assert_eq!(times.total, 4705 + 150 + 3034 + 362409 + 140 + 10 + 25 + 5);
-        assert_eq!(times.idle, 362409 + 140);
+        assert_eq!(times.total, 4705 + 150 + 3034 + 362_409 + 140 + 10 + 25 + 5);
+        assert_eq!(times.idle, 362_409 + 140);
     }
 
     #[test]

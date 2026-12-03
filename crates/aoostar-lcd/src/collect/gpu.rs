@@ -36,26 +36,25 @@ pub fn read() -> anyhow::Result<Gpu> {
 /// One CSV line: `util %, temp C, power W, mem used MiB, mem total MiB`.
 /// Fields the driver cannot report are `[N/A]` / `[Not Supported]`.
 pub fn parse_gpu(line: &str) -> Option<Gpu> {
-    let fields: Vec<Option<f64>> = line
-        .split(',')
-        .map(|field| {
-            let field = field.trim();
-            if field.starts_with('[') || field.eq_ignore_ascii_case("n/a") {
-                None
-            } else {
-                field.parse::<f64>().ok().filter(|v| v.is_finite())
-            }
-        })
-        .collect();
-    if fields.len() < 5 {
-        return None;
-    }
+    let mut parts = line.split(',').map(|field| {
+        let field = field.trim();
+        if field.starts_with('[') || field.eq_ignore_ascii_case("n/a") {
+            None
+        } else {
+            field.parse::<f64>().ok().filter(|v| v.is_finite())
+        }
+    });
+    let util = parts.next()?;
+    let temp = parts.next()?;
+    let power = parts.next()?;
+    let mem_used = parts.next()?;
+    let mem_total = parts.next()?;
     Some(Gpu {
-        util_percent: fields[0].map(|v| v as f32),
-        temp_c: fields[1].map(|v| v as f32),
-        power_w: fields[2].map(|v| v as f32),
-        mem_used_mib: fields[3].map(|v| v.max(0.0).round() as u64),
-        mem_total_mib: fields[4].map(|v| v.max(0.0).round() as u64),
+        util_percent: util.map(|v| v as f32),
+        temp_c: temp.map(|v| v as f32),
+        power_w: power.map(|v| v as f32),
+        mem_used_mib: mem_used.map(|v| v.max(0.0).round() as u64),
+        mem_total_mib: mem_total.map(|v| v.max(0.0).round() as u64),
     })
 }
 

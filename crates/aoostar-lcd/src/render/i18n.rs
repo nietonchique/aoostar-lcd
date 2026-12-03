@@ -15,6 +15,7 @@ use include_dir::{Dir, include_dir};
 use crate::collect::systemd::Target;
 use crate::config::Config;
 
+use super::theme::significant;
 static EMBEDDED: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../i18n");
 
 /// Loaded translation table.
@@ -104,7 +105,7 @@ impl I18n {
                 known.join(", ")
             );
         };
-        i18n.merge(table);
+        i18n.merge(&table);
         Ok(i18n)
     }
 
@@ -118,7 +119,7 @@ impl I18n {
                 .contents_utf8()
                 .expect("en.toml is utf-8"),
         ) {
-            i18n.merge(table);
+            i18n.merge(&table);
         }
         i18n
     }
@@ -134,7 +135,7 @@ impl I18n {
                 .contents_utf8()
                 .expect("ru.toml is utf-8"),
         ) {
-            i18n.merge(table);
+            i18n.merge(&table);
         }
         i18n
     }
@@ -150,10 +151,9 @@ impl I18n {
         }
     }
 
-    fn merge(&mut self, table: toml::Value) {
-        let root = match table.as_table() {
-            Some(table) => table,
-            None => return,
+    fn merge(&mut self, table: &toml::Value) {
+        let Some(root) = table.as_table() else {
+            return;
         };
         if let Some(family) = root.get("plural_family").and_then(|v| v.as_str()) {
             self.plurals = match family {
@@ -232,18 +232,14 @@ impl I18n {
 
     /// Plain string by key, with English fallback.
     pub fn t<'a>(&'a self, key: &'a str) -> &'a str {
-        match self.table.get(key) {
-            Some(text) => text.as_str(),
-            None => key,
-        }
+        self.table.get(key).map_or(key, String::as_str)
     }
 
     /// Plural phrase with the count substituted.
     pub fn tn(&self, key: &str, n: u64) -> String {
         let category = match (self.plurals, n % 100, n % 10) {
-            (PluralFamily::None, _, _) => "other",
             (PluralFamily::En, 1, _) => "one",
-            (PluralFamily::En, _, _) => "other",
+            (PluralFamily::None | PluralFamily::En, _, _) => "other",
             (PluralFamily::Ru, 11..=14, _) => "many",
             (PluralFamily::Ru, _, 1) => "one",
             (PluralFamily::Ru, _, 2..=4) => "few",
@@ -276,7 +272,8 @@ impl I18n {
             amount /= KIB;
             unit += 1;
         }
-        format!("{} {}", significant(amount), self.size_units[unit])
+        let suffix = self.size_units.get(unit).map_or("", String::as_str);
+        format!("{} {suffix}", significant(amount))
     }
 
     /// Coarse age: `40 с` / `12 мин` / `3 ч` / `5 д`.
@@ -292,6 +289,7 @@ impl I18n {
 
     /// Stopwatch for the CI chip: `1 ч 5 мин` / `7 мин`.
     pub fn stopwatch_short(&self, seconds: i64) -> String {
+        let seconds = seconds.max(0);
         if seconds >= 3600 {
             format!(
                 "{} {} {} {}",
@@ -334,10 +332,7 @@ impl I18n {
 
     /// Localizes a `Problem.subject` key that is not a real service name.
     pub fn subject<'a>(&'a self, subject: &'a str) -> &'a str {
-        match self.subjects.get(subject) {
-            Some(text) => text.as_str(),
-            None => subject,
-        }
+        self.subjects.get(subject).map_or(subject, String::as_str)
     }
 
     /// Splits the unit off a localized size: `("68", "ГБ")`.
@@ -368,15 +363,6 @@ fn read_table(language: &str, dir: Option<&Path>) -> Option<toml::Value> {
         .get_file(format!("{language}.toml"))
         .and_then(|file| file.contents_utf8())
         .and_then(parse)
-}
-
-fn significant(amount: f64) -> String {
-    if amount < 9.95 {
-        let text = format!("{amount:.1}");
-        text.strip_suffix(".0").map(str::to_owned).unwrap_or(text)
-    } else {
-        format!("{amount:.0}")
-    }
 }
 
 #[cfg(test)]
@@ -419,6 +405,7 @@ mod tests {
             ("6.8".to_owned(), "ТБ")
         );
         assert_eq!(I18n::english().age(3600), "1 h");
+        assert_eq!(I18n::english().stopwatch_short(-120), "0 min");
     }
 
     #[test]

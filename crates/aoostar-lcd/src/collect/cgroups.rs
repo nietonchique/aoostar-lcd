@@ -1,6 +1,7 @@
 //! Per-workload CPU and memory from cgroup v2: Docker containers
 //! (`system.slice/docker-<id>.scope`) and systemd services.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -152,14 +153,14 @@ pub fn top(
     workloads: &[Workload],
     names: &HashMap<String, String>,
 ) -> (Vec<WorkloadCpu>, Vec<WorkloadMemory>) {
-    let mut merged: HashMap<String, (f32, u64)> = HashMap::new();
+    let mut merged: HashMap<Cow<'_, str>, (f32, u64)> = HashMap::new();
     for workload in workloads {
-        let name = match &workload.key {
-            Key::Container(id) => names
-                .get(id)
-                .cloned()
-                .unwrap_or_else(|| id.chars().take(12).collect()),
-            Key::Service(stem) => stem.clone(),
+        let name: Cow<'_, str> = match &workload.key {
+            Key::Container(id) => names.get(id).map_or_else(
+                || Cow::Owned(id.chars().take(12).collect()),
+                |name| Cow::Borrowed(name.as_str()),
+            ),
+            Key::Service(stem) => Cow::Borrowed(stem.as_str()),
         };
         let slot = merged.entry(name).or_default();
         slot.0 += workload.cpu_percent;
@@ -170,7 +171,7 @@ pub fn top(
         .iter()
         .filter(|(_, (percent, _))| *percent > 0.0)
         .map(|(name, (percent, _))| WorkloadCpu {
-            name: name.clone(),
+            name: name.as_ref().to_owned(),
             percent: percent.min(100.0),
         })
         .collect();
@@ -184,7 +185,10 @@ pub fn top(
     let mut memory: Vec<WorkloadMemory> = merged
         .into_iter()
         .filter(|(_, (_, bytes))| *bytes > 0)
-        .map(|(name, (_, bytes))| WorkloadMemory { name, bytes })
+        .map(|(name, (_, bytes))| WorkloadMemory {
+            name: name.into_owned(),
+            bytes,
+        })
         .collect();
     memory.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
     memory.truncate(TOP);

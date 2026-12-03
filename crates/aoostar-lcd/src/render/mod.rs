@@ -52,7 +52,7 @@ impl Page {
         Page::Space,
     ];
 
-    pub fn slug(self) -> &'static str {
+    pub const fn slug(self) -> &'static str {
         match self {
             Page::Alarm => "alarm",
             Page::Startup => "startup",

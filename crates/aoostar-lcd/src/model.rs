@@ -98,7 +98,7 @@ pub struct Disk {
     pub write_bps: u64,
     pub read_iops: u64,
     pub write_iops: u64,
-    /// Share of wall time with I/O in flight (diskstats io_ticks), 0..=100.
+    /// Share of wall time with I/O in flight (diskstats `io_ticks`), 0..=100.
     pub busy_percent: f32,
     /// SMART self-test currently executing.
     pub self_test: Option<SelfTest>,
@@ -106,7 +106,7 @@ pub struct Disk {
     pub smart_failed: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SelfTest {
     /// Remaining work, 0..=100, when the drive reports it.
@@ -136,6 +136,12 @@ pub struct Pool {
     /// Leaf devices that are not ONLINE (disk label when known).
     pub bad_devices: Vec<BadDevice>,
     pub scan: Option<PoolScan>,
+}
+
+impl Pool {
+    pub fn is_healthy(&self) -> bool {
+        self.health == "ONLINE" && self.errors == 0 && self.bad_devices.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

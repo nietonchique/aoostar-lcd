@@ -8,7 +8,7 @@ use anyhow::{Context, anyhow};
 use bytes::{BufMut, BytesMut};
 use log::{debug, error, info, warn};
 use serialport::{SerialPort, SerialPortType};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -44,19 +44,19 @@ impl AooScreenBuilder {
         Self::default()
     }
     /// Set the amount of time to wait to receive data before timing out. Defaults to 1 sec.
-    pub fn timeout(&mut self, timeout: Duration) -> &mut Self {
+    pub const fn timeout(&mut self, timeout: Duration) -> &mut Self {
         self.timeout = Some(timeout);
         self
     }
 
     /// Cache previous frame sent to display for future diff updates. Enabled by default.
-    pub fn enable_cache(&mut self, enable: bool) -> &mut Self {
+    pub const fn enable_cache(&mut self, enable: bool) -> &mut Self {
         self.enable_cache = Some(enable);
         self
     }
 
     /// Disable LCD initialization check and only write data to the display. Defaults to false.
-    pub fn no_init_check(&mut self, no_check: bool) -> &mut Self {
+    pub const fn no_init_check(&mut self, no_check: bool) -> &mut Self {
         self.no_init_check = Some(no_check);
         self
     }
@@ -93,7 +93,7 @@ impl AooScreenBuilder {
     /// Open the specified serial device
     pub fn open_device(self, device: &str) -> anyhow::Result<AooScreen> {
         let port = serialport::new(device, UART_BAUDRATE)
-            .timeout(self.timeout.unwrap_or(Duration::from_millis(1000)))
+            .timeout(self.timeout.unwrap_or(Duration::from_secs(1)))
             .open()
             .with_context(|| format!("Error opening serial port: {device}"))?;
 
@@ -124,9 +124,12 @@ pub struct AooScreen {
 #[allow(dead_code)]
 impl AooScreen {
     pub fn init(&mut self) -> anyhow::Result<()> {
-        let port = self.port.as_mut().ok_or(anyhow!("LCD port not open"))?;
+        let port = self
+            .port
+            .as_mut()
+            .ok_or_else(|| anyhow!("LCD port not open"))?;
 
-        port.write(&DISPLAY_ON)
+        port.write_all(&DISPLAY_ON)
             .with_context(|| "Error sending display on command")?;
 
         if self.no_init_check {
@@ -142,14 +145,15 @@ impl AooScreen {
                 return Err(anyhow!("Initialization failed, no response received"));
             }
             let mut serial_buf: Vec<u8> = vec![0; available as usize];
-            port.read(serial_buf.as_mut_slice())
+            let read = port
+                .read(serial_buf.as_mut_slice())
                 .with_context(|| "Failed to read from serial port")?;
-
+            let received = &serial_buf[..read];
             let marker = b'A';
-            if !serial_buf.contains(&marker) {
+            if !received.contains(&marker) {
                 return Err(anyhow!(
                     "Initialization failed, received: {}",
-                    String::from_utf8_lossy(&serial_buf)
+                    String::from_utf8_lossy(received)
                 ));
             }
         }
@@ -191,6 +195,28 @@ impl AooScreen {
         );
 
         let start_time = Instant::now();
+        let sent_chunks = match self.send_image_packets(&img_rgb565) {
+            Ok(sent_chunks) => sent_chunks,
+            Err(err) => {
+                // Partial writes leave the panel framebuffer in an unknown state.
+                self.clear_cache();
+                return Err(err);
+            }
+        };
+
+        if self.enable_cache {
+            self.prev_frame.replace(img_rgb565);
+        }
+
+        debug!(
+            "Image sent: {}ms, {sent_chunks} chunks",
+            start_time.elapsed().as_millis()
+        );
+
+        Ok(())
+    }
+
+    fn send_image_packets(&mut self, img_rgb565: &[u8]) -> anyhow::Result<usize> {
         self.send(&HEADER_START)
             .with_context(|| "Failed to send header start")?;
 
@@ -200,15 +226,12 @@ impl AooScreen {
             let offset = idx * IMG_CHUNK_SIZE;
 
             if self.enable_cache
-                && let Some(cache) = self.prev_frame.as_mut()
+                && let Some(cache) = self.prev_frame.as_ref()
+                && offset + chunk.len() <= cache.len()
+                && &cache[offset..offset + chunk.len()] == chunk
             {
-                let offset = idx * IMG_CHUNK_SIZE;
-                if offset + IMG_CHUNK_SIZE <= cache.len()
-                    && cache[offset..offset + IMG_CHUNK_SIZE].eq(chunk)
-                {
-                    // Block is unchanged from the previous frame; skip sending
-                    continue;
-                }
+                // Block is unchanged from the previous frame; skip sending
+                continue;
             }
 
             buf.clear();
@@ -224,16 +247,7 @@ impl AooScreen {
         self.send(&HEADER_END)
             .with_context(|| "Failed to send header end")?;
 
-        if self.enable_cache {
-            self.prev_frame.replace(img_rgb565);
-        }
-
-        debug!(
-            "Image sent: {}ms, {sent_chunks} chunks",
-            start_time.elapsed().as_millis()
-        );
-
-        Ok(())
+        Ok(sent_chunks)
     }
 
     pub fn enable_cache(&mut self, enable: bool) {
@@ -251,34 +265,44 @@ impl AooScreen {
         self.prev_frame = None;
     }
 
-    fn send(&mut self, data: &[u8]) -> anyhow::Result<()> {
-        // TODO not sure if retry logic is required. Need a real device to test...
+    fn send(&mut self, mut remaining: &[u8]) -> anyhow::Result<()> {
         let mut retry = 0;
 
-        let port = self.port.as_mut().ok_or(anyhow!("LCD port not open"))?;
+        let port = self
+            .port
+            .as_mut()
+            .ok_or_else(|| anyhow!("LCD port not open"))?;
 
-        loop {
-            return match port.write_all(data) {
-                Ok(()) => {
-                    port.flush()?;
-                    Ok(())
+        while !remaining.is_empty() {
+            match port.write(remaining) {
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WriteZero,
+                        "failed to write whole buffer to display",
+                    )
+                    .into());
                 }
+                Ok(written) => {
+                    remaining = &remaining[written..];
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => {
-                    debug!(
-                        "Bytes queued to send: {}",
-                        port.bytes_to_write()
-                            .with_context(|| "Error calling bytes_to_write")?
-                    );
+                    if let Ok(queued) = port.bytes_to_write() {
+                        debug!("Bytes queued to send: {queued}");
+                    }
                     if retry < SERIAL_RETRY {
-                        warn!("Failed to write to display, retrying! Error: {e}");
+                        warn!("Failed to write to display, retrying remaining bytes! Error: {e}");
                         retry += 1;
                         continue;
                     }
                     error!("Failed to write to display: {e}");
-                    Err(e.into())
+                    return Err(e.into());
                 }
-            };
+            }
         }
+
+        port.flush()?;
+        Ok(())
     }
 }
 
@@ -299,4 +323,214 @@ pub fn find_usb_serial_port(vid: u16, pid: u16) -> serialport::Result<String> {
         serialport::ErrorKind::NoDevice,
         format!("USB serial port {vid:x}:{pid:x} not found"),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgb, RgbImage};
+
+    #[test]
+    fn simulated_screen_sends_and_caches_frames() {
+        let mut builder = AooScreenBuilder::new();
+        builder.no_init_check(true).enable_cache(true);
+        let mut screen = builder.simulate().unwrap();
+        screen.init().unwrap();
+
+        let frame = RgbImage::from_pixel(4, 2, Rgb([10, 20, 30]));
+        screen.send_image(&frame).unwrap();
+        assert!(screen.prev_frame.is_some());
+        // Second identical frame exercises the diff cache (including short tail chunk).
+        screen.send_image(&frame).unwrap();
+        screen.clear_cache();
+        assert!(screen.prev_frame.is_none());
+        screen.off().unwrap();
+    }
+
+    use serialport::{ClearBuffer, DataBits, FlowControl, Parity, StopBits};
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    enum WriteStep {
+        Short(usize),
+        Err(io::ErrorKind),
+    }
+
+    struct ScriptedPort {
+        steps: VecDeque<WriteStep>,
+        written: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl ScriptedPort {
+        fn new(steps: impl IntoIterator<Item = WriteStep>) -> (Self, Arc<Mutex<Vec<u8>>>) {
+            let written = Arc::new(Mutex::new(Vec::new()));
+            (
+                Self {
+                    steps: steps.into_iter().collect(),
+                    written: Arc::clone(&written),
+                },
+                written,
+            )
+        }
+    }
+
+    impl Read for ScriptedPort {
+        fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+            Ok(0)
+        }
+    }
+
+    impl Write for ScriptedPort {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            match self.steps.pop_front() {
+                Some(WriteStep::Short(limit)) => {
+                    let n = limit.min(buf.len());
+                    self.written.lock().unwrap().extend_from_slice(&buf[..n]);
+                    Ok(n)
+                }
+                Some(WriteStep::Err(kind)) => Err(io::Error::new(kind, "injected write error")),
+                None => {
+                    self.written.lock().unwrap().extend_from_slice(buf);
+                    Ok(buf.len())
+                }
+            }
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl SerialPort for ScriptedPort {
+        fn name(&self) -> Option<String> {
+            Some("Scripted".into())
+        }
+        fn baud_rate(&self) -> serialport::Result<u32> {
+            Ok(UART_BAUDRATE)
+        }
+        fn data_bits(&self) -> serialport::Result<DataBits> {
+            Ok(DataBits::Eight)
+        }
+        fn flow_control(&self) -> serialport::Result<FlowControl> {
+            Ok(FlowControl::None)
+        }
+        fn parity(&self) -> serialport::Result<Parity> {
+            Ok(Parity::None)
+        }
+        fn stop_bits(&self) -> serialport::Result<StopBits> {
+            Ok(StopBits::One)
+        }
+        fn timeout(&self) -> Duration {
+            Duration::from_secs(1)
+        }
+        fn set_baud_rate(&mut self, _: u32) -> serialport::Result<()> {
+            Ok(())
+        }
+        fn set_data_bits(&mut self, _: DataBits) -> serialport::Result<()> {
+            Ok(())
+        }
+        fn set_flow_control(&mut self, _: FlowControl) -> serialport::Result<()> {
+            Ok(())
+        }
+        fn set_parity(&mut self, _: Parity) -> serialport::Result<()> {
+            Ok(())
+        }
+        fn set_stop_bits(&mut self, _: StopBits) -> serialport::Result<()> {
+            Ok(())
+        }
+        fn set_timeout(&mut self, _: Duration) -> serialport::Result<()> {
+            Ok(())
+        }
+        fn write_request_to_send(&mut self, _: bool) -> serialport::Result<()> {
+            Ok(())
+        }
+        fn write_data_terminal_ready(&mut self, _: bool) -> serialport::Result<()> {
+            Ok(())
+        }
+        fn read_clear_to_send(&mut self) -> serialport::Result<bool> {
+            Ok(true)
+        }
+        fn read_data_set_ready(&mut self) -> serialport::Result<bool> {
+            Ok(true)
+        }
+        fn read_ring_indicator(&mut self) -> serialport::Result<bool> {
+            Ok(false)
+        }
+        fn read_carrier_detect(&mut self) -> serialport::Result<bool> {
+            Ok(false)
+        }
+        fn bytes_to_read(&self) -> serialport::Result<u32> {
+            Ok(0)
+        }
+        fn bytes_to_write(&self) -> serialport::Result<u32> {
+            Ok(0)
+        }
+        fn clear(&self, _: ClearBuffer) -> serialport::Result<()> {
+            Ok(())
+        }
+        fn try_clone(&self) -> serialport::Result<Box<dyn SerialPort>> {
+            Err(serialport::Error::new(
+                serialport::ErrorKind::Io(io::ErrorKind::Unsupported),
+                "not supported",
+            ))
+        }
+        fn set_break(&self) -> serialport::Result<()> {
+            Ok(())
+        }
+        fn clear_break(&self) -> serialport::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn screen_with_port(port: ScriptedPort) -> AooScreen {
+        AooScreen {
+            port: Some(Box::new(port)),
+            enable_cache: true,
+            prev_frame: None,
+            no_init_check: true,
+        }
+    }
+
+    #[test]
+    fn short_write_then_error_resumes_from_unconfirmed_byte() {
+        let (port, written) = ScriptedPort::new([
+            WriteStep::Short(5),
+            WriteStep::Err(io::ErrorKind::TimedOut),
+            WriteStep::Short(4),
+            WriteStep::Err(io::ErrorKind::Interrupted),
+        ]);
+        let mut screen = screen_with_port(port);
+        let payload: Vec<u8> = (0u8..20).collect();
+
+        screen.send(&payload).unwrap();
+        assert_eq!(*written.lock().unwrap(), payload);
+    }
+
+    #[test]
+    fn failed_send_image_invalidates_prev_frame() {
+        // First frame (HEADER_START + 1 chunk + HEADER_END = 3 writes) succeeds.
+        // Second frame: HEADER_START succeeds, chunk gets short write + 4 consecutive
+        // errors (exhausting SERIAL_RETRY = 3) -> send_image errors and clears prev_frame.
+        let (port, _written) = ScriptedPort::new([
+            WriteStep::Short(usize::MAX),
+            WriteStep::Short(usize::MAX),
+            WriteStep::Short(usize::MAX),
+            WriteStep::Short(usize::MAX),
+            WriteStep::Short(6),
+            WriteStep::Err(io::ErrorKind::TimedOut),
+            WriteStep::Err(io::ErrorKind::TimedOut),
+            WriteStep::Err(io::ErrorKind::TimedOut),
+            WriteStep::Err(io::ErrorKind::TimedOut),
+        ]);
+        let mut screen = screen_with_port(port);
+
+        let frame_a = RgbImage::from_pixel(4, 2, Rgb([10, 20, 30]));
+        let frame_b = RgbImage::from_pixel(4, 2, Rgb([40, 50, 60]));
+
+        screen.send_image(&frame_a).unwrap();
+        assert!(screen.prev_frame.is_some());
+
+        assert!(screen.send_image(&frame_b).is_err());
+        assert!(screen.prev_frame.is_none());
+    }
 }

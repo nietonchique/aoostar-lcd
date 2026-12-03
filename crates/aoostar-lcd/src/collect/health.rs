@@ -199,9 +199,9 @@ fn local_problems(inputs: &Inputs) -> Vec<Problem> {
                 in_maintenance(&unit.subject),
             ));
         }
-        // Failed services are outages; failed run-to-completion jobs (backups,
-        // health probes, reconcilers) are one grouped alert: they need
-        // attention but nothing is down because of them.
+        // Failed services and required mounts are outages; failed
+        // run-to-completion jobs and optional/automount `.mount` units are
+        // one grouped alert: they need attention, but nothing core is down.
         let mut failed_jobs: Vec<&UnitState> = Vec::new();
         for unit in &systemd.failed {
             if unit.job {
@@ -745,5 +745,33 @@ mod tests {
         };
         input.pools = std::slice::from_ref(&healthy);
         assert!(build(&input).problems.is_empty());
+    }
+
+    #[test]
+    fn optional_mount_failure_is_alert_while_required_mount_is_outage() {
+        let families = families();
+        let systemd = SystemdState {
+            failed: vec![
+                UnitState {
+                    job: true,
+                    ..unit("mnt-ansts", "failed", Some(1000))
+                },
+                unit("mnt-volumes-services", "failed", Some(2000)),
+            ],
+            ..SystemdState::default()
+        };
+        let mut input = inputs(AlertsInput::Active(&[]), &families);
+        input.systemd = Some(&systemd);
+        let health = build(&input);
+
+        let outages: Vec<_> = health.active_outages().collect();
+        assert_eq!(outages.len(), 1);
+        assert_eq!(outages[0].subject, "mnt-volumes-services");
+        assert_eq!(outages[0].severity, Severity::Critical);
+
+        let alerts: Vec<_> = health.alerts().collect();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].subject, "failed jobs");
+        assert_eq!(alerts[0].detail, "mnt-ansts");
     }
 }

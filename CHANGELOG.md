@@ -1,5 +1,29 @@
 # Changelog
 
+## v1.1.1 — 2026-12-03
+
+### Changed
+- Classify failed optional (`nofail`) and automount-triggered `.mount` units as
+  grouped `failed jobs` alerts rather than critical service outages
+- Split the monolithic page renderer into cohesive `render/pages/` submodules
+- Unify stateless slow-source adapters (`PollingSource`), glyph layout
+  (`layout_glyphs`), RGB565 encoding, and shared HTTP/screen helpers; forbid
+  `unsafe` in `aoostar-lcd`
+- Eliminate per-line heap allocations in 1 Hz `/proc` and `nvidia-smi` parsers
+  and reuse a shared `ureq::Agent` connection pool
+
+### Fixed
+- Serial writes in `asterctl-lcd` now resume from the first unconfirmed byte
+  after a short write + error instead of duplicating the prefix, and invalidate
+  `prev_frame` if a frame transfer fails mid-way
+- Alarm overflow row now uses the localized `alarm.more` string instead of
+  hardcoded Russian text
+- Remove duplicated formatting/rendering work in CI and ZFS pages and round HDD
+  max temperature consistently on the Home page
+- Clamp negative durations in `stopwatch_short`, validate RFC 3339 timezone
+  offset bounds, reject `NaN` thresholds and duplicate volume labels in config,
+  and guard empty reads / `try_clone` in `FakeSerialPort`
+
 ## v1.1.0 — 2026-10-23
 
 ### Added

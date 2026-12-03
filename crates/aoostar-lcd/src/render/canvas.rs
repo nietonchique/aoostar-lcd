@@ -1,8 +1,8 @@
-//! Minimal drawing surface: tiny-skia shapes plus ab_glyph text on an opaque
+//! Minimal drawing surface: tiny-skia shapes plus `ab_glyph` text on an opaque
 //! background. Because every pixel stays opaque, premultiplied and straight
 //! colour are identical and text coverage blends directly into the pixmap.
 
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
+use ab_glyph::{Font, FontRef, Glyph, GlyphId, PxScale, ScaleFont, point};
 use image::RgbImage;
 use std::sync::LazyLock;
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Rect, Transform};
@@ -143,45 +143,62 @@ impl Canvas {
         }
     }
 
-    pub fn rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Rgb) {
-        let radius = radius.min(w / 2.0).min(h / 2.0);
+    pub fn rounded_rect(
+        &mut self,
+        left: f32,
+        top: f32,
+        width: f32,
+        height: f32,
+        radius: f32,
+        color: Rgb,
+    ) {
+        let radius = radius.min(width / 2.0).min(height / 2.0);
         if radius <= 0.0 {
-            self.rect(x, y, w, h, color);
+            self.rect(left, top, width, height, color);
             return;
         }
         // Cubic approximation of a quarter circle.
-        let k = radius * 0.552_284_8;
+        let ctrl = radius * 0.552_284_8;
+        let right = left + width;
+        let bottom = top + height;
         let mut builder = PathBuilder::new();
-        builder.move_to(x + radius, y);
-        builder.line_to(x + w - radius, y);
+        builder.move_to(left + radius, top);
+        builder.line_to(right - radius, top);
         builder.cubic_to(
-            x + w - radius + k,
-            y,
-            x + w,
-            y + radius - k,
-            x + w,
-            y + radius,
+            right - radius + ctrl,
+            top,
+            right,
+            top + radius - ctrl,
+            right,
+            top + radius,
         );
-        builder.line_to(x + w, y + h - radius);
+        builder.line_to(right, bottom - radius);
         builder.cubic_to(
-            x + w,
-            y + h - radius + k,
-            x + w - radius + k,
-            y + h,
-            x + w - radius,
-            y + h,
+            right,
+            bottom - radius + ctrl,
+            right - radius + ctrl,
+            bottom,
+            right - radius,
+            bottom,
         );
-        builder.line_to(x + radius, y + h);
+        builder.line_to(left + radius, bottom);
         builder.cubic_to(
-            x + radius - k,
-            y + h,
-            x,
-            y + h - radius + k,
-            x,
-            y + h - radius,
+            left + radius - ctrl,
+            bottom,
+            left,
+            bottom - radius + ctrl,
+            left,
+            bottom - radius,
         );
-        builder.line_to(x, y + radius);
-        builder.cubic_to(x, y + radius - k, x + radius - k, y, x + radius, y);
+        builder.line_to(left, top + radius);
+        builder.cubic_to(
+            left,
+            top + radius - ctrl,
+            left + radius - ctrl,
+            top,
+            left + radius,
+            top,
+        );
         builder.close();
         if let Some(path) = builder.finish() {
             self.pixmap.fill_path(
@@ -222,30 +239,11 @@ impl Canvas {
 
     /// Width of `text` in pixels.
     pub fn measure(style: Style, text: &str) -> f32 {
-        let mut width = 0.0;
-        let mut previous: Option<(char, &'static FontRef<'static>)> = None;
-        for ch in text.chars() {
-            let f = font_for(style.weight, ch);
-            let scaled = f.as_scaled(PxScale::from(style.size));
-            let id = scaled.glyph_id(ch);
-            if let Some((prev_ch, prev_font)) = previous
-                && std::ptr::eq(prev_font, f)
-            {
-                width += scaled.kern(
-                    prev_font
-                        .as_scaled(PxScale::from(style.size))
-                        .glyph_id(prev_ch),
-                    id,
-                );
-            }
-            width += scaled.h_advance(id);
-            previous = Some((ch, f));
-        }
-        width
+        layout_glyphs(style, text, 0.0, 0.0, |_, _| {})
     }
 
     /// Cap height for vertical centring of digits and capitals.
-    pub fn cap_height(style: Style) -> f32 {
+    pub const fn cap_height(style: Style) -> f32 {
         style.size * 0.711
     }
 
@@ -254,29 +252,15 @@ impl Canvas {
     /// size ratio: without descenders the block would sit too low, without
     /// overshoot digits (Å) too high.
     pub fn ink_box(style: Style, text: &str) -> (f32, f32) {
-        let scale = PxScale::from(style.size);
         let mut top = 0.0_f32;
         let mut bottom = 0.0_f32;
-        let mut caret = 0.0;
-        let mut previous: Option<(char, &'static FontRef<'static>)> = None;
-        for ch in text.chars() {
-            let font = font_for(style.weight, ch);
-            let scaled = font.as_scaled(scale);
-            let id = scaled.glyph_id(ch);
-            if let Some((prev_ch, prev_font)) = previous
-                && std::ptr::eq(prev_font, font)
-            {
-                caret += scaled.kern(prev_font.as_scaled(scale).glyph_id(prev_ch), id);
-            }
-            let glyph = id.with_scale_and_position(scale, point(caret, 0.0));
-            caret += scaled.h_advance(id);
-            previous = Some((ch, font));
+        layout_glyphs(style, text, 0.0, 0.0, |font, glyph| {
             if let Some(outlined) = font.outline_glyph(glyph) {
                 let bounds = outlined.px_bounds();
                 top = top.min(bounds.min.y);
                 bottom = bottom.max(bounds.max.y);
             }
-        }
+        });
         (-top, bottom)
     }
 
@@ -288,26 +272,12 @@ impl Canvas {
             Align::Center => x - width / 2.0,
             Align::Right => x - width,
         };
-        let scale = PxScale::from(style.size);
         let (canvas_w, canvas_h) = (self.pixmap.width() as i32, self.pixmap.height() as i32);
         let stride = self.pixmap.width() as usize;
         let pixels = self.pixmap.pixels_mut();
-        let mut caret = start;
-        let mut previous: Option<(char, &'static FontRef<'static>)> = None;
-        for ch in text.chars() {
-            let font = font_for(style.weight, ch);
-            let scaled = font.as_scaled(scale);
-            let id = scaled.glyph_id(ch);
-            if let Some((prev_ch, prev_font)) = previous
-                && std::ptr::eq(prev_font, font)
-            {
-                caret += scaled.kern(prev_font.as_scaled(scale).glyph_id(prev_ch), id);
-            }
-            let glyph = id.with_scale_and_position(scale, point(caret, baseline));
-            caret += scaled.h_advance(id);
-            previous = Some((ch, font));
+        layout_glyphs(style, text, start, baseline, |font, glyph| {
             let Some(outlined) = font.outline_glyph(glyph) else {
-                continue;
+                return;
             };
             let bounds = outlined.px_bounds();
             outlined.draw(|gx, gy, coverage| {
@@ -320,7 +290,9 @@ impl Canvas {
                 let index = py as usize * stride + px as usize;
                 let old = pixels[index];
                 let blend = |dst: u8, src: u8| -> u8 {
-                    (f32::from(dst) * (1.0 - coverage) + f32::from(src) * coverage).round() as u8
+                    f32::from(dst)
+                        .mul_add(1.0 - coverage, f32::from(src) * coverage)
+                        .round() as u8
                 };
                 if let Some(color) = tiny_skia::PremultipliedColorU8::from_rgba(
                     blend(old.red(), style.color.0),
@@ -331,7 +303,7 @@ impl Canvas {
                     pixels[index] = color;
                 }
             });
-        }
+        });
         width
     }
 
@@ -360,6 +332,35 @@ impl Canvas {
     }
 }
 
+/// Walks positioned glyphs for `text` with per-character CJK font fallback and
+/// same-font kerning. Returns total horizontal advance.
+fn layout_glyphs(
+    style: Style,
+    text: &str,
+    start_x: f32,
+    baseline: f32,
+    mut visit: impl FnMut(&'static FontRef<'static>, Glyph),
+) -> f32 {
+    let scale = PxScale::from(style.size);
+    let mut caret = start_x;
+    let mut previous: Option<(GlyphId, &'static FontRef<'static>)> = None;
+    for ch in text.chars() {
+        let font = font_for(style.weight, ch);
+        let scaled = font.as_scaled(scale);
+        let id = scaled.glyph_id(ch);
+        if let Some((prev_id, prev_font)) = previous
+            && std::ptr::eq(prev_font, font)
+        {
+            caret += scaled.kern(prev_id, id);
+        }
+        let glyph = id.with_scale_and_position(scale, point(caret, baseline));
+        caret += scaled.h_advance(id);
+        previous = Some((id, font));
+        visit(font, glyph);
+    }
+    caret - start_x
+}
+
 /// Picks the largest size ≥ `min_size` that fits, otherwise truncates.
 pub fn fit(style: Style, min_size: f32, max_width: f32, text: &str) -> (Style, String) {
     let mut size = style.size;
@@ -370,10 +371,11 @@ pub fn fit(style: Style, min_size: f32, max_width: f32, text: &str) -> (Style, S
     if Canvas::measure(style, text) <= max_width {
         return (style, text.to_owned());
     }
-    let mut chars: Vec<char> = text.chars().collect();
-    while !chars.is_empty() {
-        chars.pop();
-        let candidate: String = chars.iter().collect::<String>().trim_end().to_owned() + "…";
+    let mut candidate = String::with_capacity(text.len() + '…'.len_utf8());
+    for (byte_index, _) in text.char_indices().rev() {
+        candidate.clear();
+        candidate.push_str(text[..byte_index].trim_end());
+        candidate.push('…');
         if Canvas::measure(style, &candidate) <= max_width {
             return (style, candidate);
         }

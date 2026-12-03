@@ -53,7 +53,7 @@ pub struct DisplayConfig {
     pub clock_utc_offset_minutes: i32,
 }
 
-fn default_page_seconds() -> u64 {
+const fn default_page_seconds() -> u64 {
     10
 }
 
@@ -70,13 +70,20 @@ fn default_heartbeat() -> PathBuf {
 pub struct Level(pub f32, pub f32);
 
 impl Level {
-    pub fn classify(self, value: f32) -> Tone {
+    pub const fn classify(self, value: f32) -> Tone {
         if value >= self.1 {
             Tone::Critical
         } else if value >= self.0 {
             Tone::Warning
         } else {
             Tone::Normal
+        }
+    }
+
+    pub const fn classify_opt(self, value: Option<f32>) -> Tone {
+        match value {
+            Some(value) => self.classify(value),
+            None => Tone::Normal,
         }
     }
 }
@@ -86,6 +93,16 @@ pub enum Tone {
     Normal,
     Warning,
     Critical,
+}
+
+impl Tone {
+    /// Activity is never "critical" in the status bar; it is a hint.
+    pub const fn max_warning(self) -> Self {
+        match self {
+            Self::Critical => Self::Warning,
+            tone => tone,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -162,7 +179,7 @@ pub struct ServicesConfig {
     pub startup_window_secs: u64,
 }
 
-fn default_startup_window_secs() -> u64 {
+const fn default_startup_window_secs() -> u64 {
     600
 }
 
@@ -232,9 +249,13 @@ impl Config {
                 bail!("duplicate disk label {}", disk.label);
             }
         }
+        let mut volume_labels = HashSet::new();
         for volume in &self.volumes {
             if volume.label.is_empty() || volume.label.chars().count() > 5 {
                 bail!("volume label {:?} must be 1-5 characters", volume.label);
+            }
+            if !volume_labels.insert(volume.label.as_str()) {
+                bail!("duplicate volume label {}", volume.label);
             }
         }
         for (name, level) in [
@@ -248,6 +269,9 @@ impl Config {
             ("hdd_busy_percent", self.thresholds.hdd_busy_percent),
             ("ci_minutes", self.thresholds.ci_minutes),
         ] {
+            if !level.0.is_finite() || !level.1.is_finite() {
+                bail!("thresholds.{name}: values must be finite");
+            }
             if level.0 > level.1 {
                 bail!("thresholds.{name}: warning must not exceed critical");
             }
@@ -283,5 +307,25 @@ mod tests {
         assert_eq!(level.classify(79.9), Tone::Normal);
         assert_eq!(level.classify(80.0), Tone::Warning);
         assert_eq!(level.classify(90.0), Tone::Critical);
+        assert_eq!(level.classify_opt(None), Tone::Normal);
+        assert_eq!(Tone::Critical.max_warning(), Tone::Warning);
+        assert_eq!(Tone::Normal.max_warning(), Tone::Normal);
+    }
+
+    #[test]
+    fn rejects_duplicate_volume_labels_and_nan_thresholds() {
+        let dup = Config::parse(
+            "[display]\ndevice = \"/dev/ttyACM0\"\n\
+             [[volume]]\nlabel = \"ROOT\"\npath = \"/\"\n\
+             [[volume]]\nlabel = \"ROOT\"\npath = \"/var\"\n",
+        )
+        .unwrap_err();
+        assert!(dup.to_string().contains("duplicate volume label"));
+
+        let nan = Config::parse(
+            "[display]\ndevice = \"/dev/ttyACM0\"\n[thresholds]\ncpu_temp_c = [nan, 90]\n",
+        )
+        .unwrap_err();
+        assert!(nan.to_string().contains("finite"));
     }
 }

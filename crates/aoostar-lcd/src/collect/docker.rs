@@ -152,21 +152,32 @@ struct RawInspectConfig {
 pub fn parse_ci_env(inspect_json: &str) -> Option<CiMeta> {
     let inspect: RawInspect = serde_json::from_str(inspect_json).ok()?;
     let env = inspect.config?.env?;
-    let mut meta = CiMeta::default();
+    let mut repo = None;
+    let mut number = 0u64;
+    let mut started = None;
+    let mut step = None;
+    let mut branch = None;
     for entry in &env {
         let Some((key, value)) = entry.split_once('=') else {
             continue;
         };
         match key {
-            "CI_REPO" => meta.repo = value.to_owned(),
-            "CI_PIPELINE_NUMBER" => meta.number = value.parse().unwrap_or(0),
-            "CI_PIPELINE_STARTED" => meta.started = value.parse().ok().filter(|&t| t > 0),
-            "CI_STEP_NAME" => meta.step = value.to_owned(),
-            "CI_COMMIT_BRANCH" => meta.branch = value.to_owned(),
+            "CI_REPO" if !value.is_empty() => repo = Some(value),
+            "CI_PIPELINE_NUMBER" => number = value.parse().unwrap_or(0),
+            "CI_PIPELINE_STARTED" => started = value.parse().ok().filter(|&t| t > 0),
+            "CI_STEP_NAME" => step = Some(value),
+            "CI_COMMIT_BRANCH" => branch = Some(value),
             _ => {}
         }
     }
-    (!meta.repo.is_empty()).then_some(meta)
+    let repo = repo?;
+    Some(CiMeta {
+        repo: repo.to_owned(),
+        number,
+        branch: branch.unwrap_or_default().to_owned(),
+        step: step.unwrap_or_default().to_owned(),
+        started,
+    })
 }
 
 /// Groups running step containers by (repo, pipeline number), oldest first.
@@ -181,7 +192,7 @@ pub fn group_pipelines(steps: &[CiMeta]) -> Vec<Pipeline> {
                 ..Pipeline::default()
             });
         if pipeline.branch.is_empty() {
-            pipeline.branch = step.branch.clone();
+            pipeline.branch.clone_from(&step.branch);
         }
         if !step.step.is_empty() && !pipeline.steps.contains(&step.step) {
             pipeline.steps.push(step.step.clone());

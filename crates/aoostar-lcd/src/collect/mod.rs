@@ -23,15 +23,15 @@ mod volumes;
 mod zfs;
 
 // Crate-visible: the shutdown page reuses these collectors directly.
-pub(crate) mod docker;
-pub(crate) mod systemd;
+pub mod docker;
+pub mod systemd;
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use crate::config::Config;
 use crate::model::{Ci, DiskKind, Host, ServiceStatus, Snapshot};
@@ -44,19 +44,17 @@ use sources::{Slots, Sources};
 const WORKER_POLL: Duration = Duration::from_millis(200);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(3);
 /// A failed source keeps its last good value this many intervals.
-pub(crate) const GRACE_INTERVALS: u32 = 3;
+const GRACE_INTERVALS: u32 = 3;
 
-fn http_agent() -> ureq::Agent {
+static HTTP_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
     ureq::AgentBuilder::new()
         .timeout(HTTP_TIMEOUT)
         .redirects(0)
         .build()
-}
+});
 
-fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs() as i64)
+fn http_agent() -> &'static ureq::Agent {
+    &HTTP_AGENT
 }
 
 // ---------------------------------------------------------------------------
@@ -67,25 +65,20 @@ fn unix_now() -> i64 {
 /// without locks; only the short commit touches the shared slots. A
 /// panicking adapter must not take the thread (and every other source) down
 /// with it.
-fn worker_loop(
-    mut sources: Sources,
-    config: Config,
-    slots: Arc<Mutex<Slots>>,
-    stop: Arc<AtomicBool>,
-) {
+fn worker_loop(mut sources: Sources, config: &Config, slots: &Mutex<Slots>, stop: &AtomicBool) {
     let mut adapters = sources.adapters();
-    let mut due = [Instant::now(); 7];
+    let mut due = [Instant::now(); Sources::COUNT];
     while !stop.load(Ordering::Relaxed) {
         for (adapter, next) in adapters.iter_mut().zip(due.iter_mut()) {
             if stop.load(Ordering::Relaxed) {
                 return;
             }
-            if Instant::now() < *next || !adapter.applies(&config) {
+            if Instant::now() < *next || !adapter.applies(config) {
                 continue;
             }
             let _ = catch_unwind(AssertUnwindSafe(|| {
-                adapter.fetch(&config);
-                adapter.commit(&mut lock(&slots));
+                adapter.fetch(config);
+                adapter.commit(&mut lock(slots));
             }));
             *next = Instant::now() + adapter.interval();
         }
@@ -121,7 +114,7 @@ impl Collector {
         let thread_stop = Arc::clone(&stop);
         if let Err(error) = thread::Builder::new()
             .name("aoostar-lcd-slow".to_owned())
-            .spawn(move || worker_loop(worker, thread_config, thread_slots, thread_stop))
+            .spawn(move || worker_loop(worker, &thread_config, &thread_slots, &thread_stop))
         {
             // Slow sources then stay "pending"; fast sources keep working.
             eprintln!("aoostar-lcd: cannot start background collector: {error}");
@@ -184,7 +177,7 @@ fn assemble(config: &Config, sample: Sample, slots: &Slots) -> Snapshot {
         let key = disk_config.by_id.to_string_lossy();
         if let Some(info) = slots.smart(&key, now) {
             disk.temp_c = info.temp_c;
-            disk.self_test = info.self_test.clone();
+            disk.self_test = info.self_test;
             disk.smart_failed = info.failed;
         }
     }
@@ -241,7 +234,7 @@ fn assemble(config: &Config, sample: Sample, slots: &Slots) -> Snapshot {
 
     let hwmon = sample.hwmon;
     Snapshot {
-        taken_at: unix_now(),
+        taken_at: crate::unix_now(),
         host: Host {
             cpu_percent: sample.cpu_percent,
             load1: sample.load1,

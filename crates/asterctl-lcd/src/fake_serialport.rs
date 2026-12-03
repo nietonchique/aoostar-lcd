@@ -35,6 +35,9 @@ impl FakeSerialPort {
 
 impl std::io::Read for FakeSerialPort {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
         buf[0] = b'A';
         Ok(1)
     }
@@ -151,7 +154,14 @@ impl SerialPort for FakeSerialPort {
     }
 
     fn try_clone(&self) -> serialport::Result<Box<dyn SerialPort>> {
-        todo!()
+        Ok(Box::new(FakeSerialPort {
+            baud_rate: self.baud_rate,
+            data_bits: self.data_bits,
+            flow_control: self.flow_control,
+            parity: self.parity,
+            stop_bits: self.stop_bits,
+            timeout: self.timeout,
+        }))
     }
 
     fn set_break(&self) -> serialport::Result<()> {

@@ -186,6 +186,9 @@ pub fn parse_rfc3339(text: &str) -> Option<i64> {
             };
             let hours: i64 = hours.parse().ok()?;
             let minutes: i64 = minutes.parse().ok()?;
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
             let magnitude = hours * 3600 + minutes * 60;
             if *sign == b'-' { -magnitude } else { magnitude }
         }
@@ -197,7 +200,7 @@ pub fn parse_rfc3339(text: &str) -> Option<i64> {
 }
 
 /// Days since 1970-01-01 for a proleptic Gregorian date.
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = year.div_euclid(400);
     let year_of_era = year.rem_euclid(400);
@@ -235,6 +238,8 @@ mod tests {
             "2026-13-19T00:00:00Z",
             "2026-10-19T08:30:00",
             "2026-10-19T08:30:00X",
+            "2026-10-19T08:30:00+25:00",
+            "2026-10-19T08:30:00+03:60",
         ] {
             assert_eq!(parse_rfc3339(bad), None, "{bad}");
         }

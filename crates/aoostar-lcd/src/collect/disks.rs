@@ -1,4 +1,4 @@
-//! Per-disk I/O rates from /proc/diskstats and NVMe temperatures from sysfs.
+//! Per-disk I/O rates from `/proc/diskstats` and `NVMe` temperatures from sysfs.
 
 use std::collections::HashMap;
 use std::fs;
@@ -31,10 +31,15 @@ pub fn parse_diskstats(text: &str) -> HashMap<String, IoCounters> {
         else {
             continue;
         };
-        let fields: Vec<u64> = parts.map(|field| field.parse().unwrap_or(0)).collect();
+        let mut fields = [0u64; 10];
+        let mut count = 0usize;
+        for field in parts.take(10) {
+            fields[count] = field.parse().unwrap_or(0);
+            count += 1;
+        }
         // reads, merged, sectors read, ms reading, writes, merged, sectors
         // written, ms writing, in flight, io_ticks, ...
-        if fields.len() < 10 {
+        if count < 10 {
             continue;
         }
         devices.insert(
@@ -99,7 +104,7 @@ pub struct DiskSampler {
 }
 
 impl DiskSampler {
-    /// One entry per configured disk, in configuration order. NVMe
+    /// One entry per configured disk, in configuration order. `NVMe`
     /// temperatures come from sysfs; HDD temperatures are filled in later from
     /// the slow smartctl source.
     pub fn sample(&mut self, configs: &[DiskConfig], diskstats: &str, now: Instant) -> Vec<Disk> {
@@ -158,7 +163,7 @@ fn resolve_kernel_name(by_id: &Path) -> Option<String> {
     Some(target.file_name()?.to_str()?.to_owned())
 }
 
-/// Composite temperature of the controller behind an NVMe namespace.
+/// Composite temperature of the controller behind an `NVMe` namespace.
 fn nvme_temp(namespace: &str) -> Option<f32> {
     let device = Path::new("/sys/block").join(namespace).join("device");
     let mut hwmons: Vec<_> = fs::read_dir(&device)
