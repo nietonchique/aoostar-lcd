@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.2 — 2026-12-03
+
+### Security
+- Ship patched dependencies in release artifacts: `rustix` 1.1.6, `url` 2.5.9,
+  `bytes` 1.12.2, `anyhow` 1.0.105, and `crossbeam-epoch` 0.9.21 (all MSRV 1.88
+  compatible); remove resolved advisory ignores from `deny.toml`
+
 ## v1.1.1 — 2026-12-03
 
 ### Changed
