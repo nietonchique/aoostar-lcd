@@ -25,6 +25,7 @@ bytes = ["Б", "КБ", "МБ", "ГБ", "ТБ", "ПБ"]
 title = "АВАРИЯ"
 missing = "пропал"
 smart_failed = "SMART отказ"
+pool_errors = "ошибки пула"
 service_down = "лежит"
 more = "и ещё {n}"
 
@@ -78,6 +79,9 @@ no_data = "нет данных"
 none = "тома не настроены"
 gone = "нет"
 
+[external]
+none = "внешние метрики не настроены"
+
 [phase]
 startup = "ЗАПУСК"
 uptime = "с загрузки"
@@ -112,6 +116,9 @@ containers.other = "{n} контейнеров"
 "maintenance" = "обслуживание"
 "alerts unavailable" = "алерты недоступны"
 "pool errors" = "ошибки пула"
+"source unavailable" = "источник недоступен"
+"disk missing" = "диск отсутствует"
+"SMART failed" = "SMART отказ"
 pool_prefix = "пул "
 
 [subjects]

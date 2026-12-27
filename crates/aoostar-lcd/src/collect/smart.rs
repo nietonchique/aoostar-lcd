@@ -43,13 +43,13 @@ pub fn parse_smartctl(json: &str) -> anyhow::Result<SmartInfo> {
         .map(|temp| temp as f32);
     let status = root.pointer("/ata_smart_data/self_test/status");
     let self_test = status.and_then(parse_self_test);
-    if temp_c.is_none() && status.is_none() {
-        return Err(anyhow!("smartctl returned no data"));
-    }
     let failed = root
         .pointer("/smart_status/passed")
         .and_then(Value::as_bool)
         == Some(false);
+    if temp_c.is_none() && status.is_none() && !failed {
+        return Err(anyhow!("smartctl returned no data"));
+    }
     Ok(SmartInfo {
         temp_c,
         self_test,
@@ -108,6 +108,12 @@ mod tests {
             "\"smart_status\":{\"passed\":true},\"temperature\"",
         );
         assert!(!parse_smartctl(&passed).unwrap().failed);
+
+        let bare_fail = r#"{"smart_status":{"passed":false}}"#;
+        let info = parse_smartctl(bare_fail).unwrap();
+        assert!(info.failed);
+        assert_eq!(info.temp_c, None);
+        assert_eq!(info.self_test, None);
     }
 
     #[test]

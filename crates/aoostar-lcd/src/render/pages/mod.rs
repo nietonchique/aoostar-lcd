@@ -19,8 +19,8 @@ use super::theme::{
 
 pub use takeover::shutdown_page;
 
-pub(super) const WIDTH: f32 = 960.0;
-pub(super) const HEIGHT: f32 = 376.0;
+pub(super) const WIDTH: f32 = asterctl_lcd::DISPLAY_SIZE.0 as f32;
+pub(super) const HEIGHT: f32 = asterctl_lcd::DISPLAY_SIZE.1 as f32;
 pub(super) const MARGIN: f32 = 8.0;
 pub(super) const GAP: f32 = 8.0;
 pub(super) const BAR_HEIGHT: f32 = 64.0;
@@ -32,6 +32,45 @@ pub(super) const RIGHT_EDGE: f32 = WIDTH - MARGIN - PAD;
 /// One content inset for every panel header, derived from the page padding.
 pub(super) const HEADER_INSET: f32 = PAD;
 
+pub fn render_canvas(
+    page: Page,
+    snapshot: &Snapshot,
+    config: &Config,
+    now_unix: i64,
+    position: (usize, usize),
+    flash: bool,
+    strings: &I18n,
+) -> Canvas {
+    let view = View {
+        snapshot,
+        config,
+        now: now_unix,
+        flash,
+        strings,
+    };
+    if page == Page::Alarm {
+        return takeover::alarm(&view);
+    }
+    if page == Page::Startup {
+        return takeover::startup(&view);
+    }
+    let mut canvas = Canvas::new(WIDTH as u32, HEIGHT as u32, BACKGROUND);
+    status_bar::draw(&mut canvas, &view, position);
+    match page {
+        Page::Alarm | Page::Startup => unreachable!("handled above"),
+        Page::Home => dashboard::home(&mut canvas, &view),
+        Page::Problems => dashboard::problems(&mut canvas, &view),
+        Page::External(group) => dashboard::external(&mut canvas, &view, group),
+        Page::Ci => dashboard::ci(&mut canvas, &view),
+        Page::Hdd => dashboard::hdd(&mut canvas, &view),
+        Page::Zfs => dashboard::zfs(&mut canvas, &view),
+        Page::Temps => dashboard::temps(&mut canvas, &view),
+        Page::Load => dashboard::load(&mut canvas, &view),
+        Page::Space => dashboard::space(&mut canvas, &view),
+    }
+    canvas
+}
+
 pub fn render(
     page: Page,
     snapshot: &Snapshot,
@@ -41,33 +80,7 @@ pub fn render(
     flash: bool,
     strings: &I18n,
 ) -> RgbImage {
-    let view = View {
-        snapshot,
-        config,
-        now: now_unix,
-        flash,
-        strings,
-    };
-    if page == Page::Alarm {
-        return takeover::alarm(&view).into_rgb();
-    }
-    if page == Page::Startup {
-        return takeover::startup(&view).into_rgb();
-    }
-    let mut canvas = Canvas::new(WIDTH as u32, HEIGHT as u32, BACKGROUND);
-    status_bar::draw(&mut canvas, &view, position);
-    match page {
-        Page::Alarm | Page::Startup => unreachable!("handled above"),
-        Page::Home => dashboard::home(&mut canvas, &view),
-        Page::Problems => dashboard::problems(&mut canvas, &view),
-        Page::Ci => dashboard::ci(&mut canvas, &view),
-        Page::Hdd => dashboard::hdd(&mut canvas, &view),
-        Page::Zfs => dashboard::zfs(&mut canvas, &view),
-        Page::Temps => dashboard::temps(&mut canvas, &view),
-        Page::Load => dashboard::load(&mut canvas, &view),
-        Page::Space => dashboard::space(&mut canvas, &view),
-    }
-    canvas.into_rgb()
+    render_canvas(page, snapshot, config, now_unix, position, flash, strings).into_rgb()
 }
 
 pub(super) struct View<'a> {
@@ -93,6 +106,7 @@ impl View<'_> {
             .ci
             .running
             .iter()
+            .filter(|pipeline| pipeline.started_at > 0)
             .map(|pipeline| (self.now - pipeline.started_at).max(0))
             .max()
     }
@@ -434,6 +448,149 @@ mod tests {
         assert_eq!(en.dimensions(), asterctl_lcd::DISPLAY_SIZE);
         assert_eq!(ru.dimensions(), asterctl_lcd::DISPLAY_SIZE);
         assert_ne!(en.as_raw(), ru.as_raw());
+    }
+
+    #[test]
+    fn multi_alarm_headline_and_grid_bands_do_not_overlap() {
+        let cfg = config();
+        for count in [1usize, 2, 4, 8, 14] {
+            let mut snapshot = Snapshot::default();
+            for index in 0..count {
+                snapshot.health.problems.push(Problem {
+                    class: ProblemClass::Outage,
+                    severity: Severity::Critical,
+                    subject: format!("svc{index}"),
+                    ..Problem::default()
+                });
+            }
+            for strings in [I18n::english(), I18n::russian()] {
+                let img = render(Page::Alarm, &snapshot, &cfg, 0, (0, 1), false, &strings);
+                assert_eq!(img.dimensions(), asterctl_lcd::DISPLAY_SIZE);
+                // Find contiguous horizontal bands containing non-background pixels.
+                let bg = crate::render::theme::BACKGROUND;
+                let row_has_ink: Vec<bool> = (0..img.height())
+                    .map(|y| {
+                        (0..img.width()).any(|x| {
+                            let p = img.get_pixel(x, y).0;
+                            p[0] != bg.0 || p[1] != bg.1 || p[2] != bg.2
+                        })
+                    })
+                    .collect();
+                let mut bands = Vec::new();
+                let mut start = None;
+                for (y, &has) in row_has_ink.iter().enumerate() {
+                    if has && start.is_none() {
+                        start = Some(y);
+                    } else if !has && let Some(s) = start.take() {
+                        bands.push((s, y - 1));
+                    }
+                }
+                if let Some(s) = start {
+                    bands.push((s, img.height() as usize - 1));
+                }
+                assert!(
+                    bands.len() >= 2,
+                    "count={count}: expected separated headline and item bands, got {bands:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ci_overflow_and_external_pages_render_within_bounds() {
+        let cfg = config();
+        let mut snap = Snapshot::default();
+        for i in 0..4u64 {
+            snap.ci.running.push(crate::model::Pipeline {
+                provider: if i % 2 == 0 { "woodpecker" } else { "gitea" }.into(),
+                repo: format!("org/proj-{i}"),
+                number: 100 + i,
+                branch: "main".into(),
+                steps: vec!["test".into()],
+                started_at: if i == 3 { 0 } else { 1000 + i as i64 },
+            });
+        }
+        // 4 running without queue: must render cleanly at DISPLAY_SIZE with 3 card rows (2 pipelines + footer).
+        let img_no_q = render(Page::Ci, &snap, &cfg, 2000, (0, 1), true, &I18n::english());
+        assert_eq!(img_no_q.dimensions(), asterctl_lcd::DISPLAY_SIZE);
+        let body_panels = |img: &image::RgbImage| {
+            panel_runs(img, 24, crate::render::theme::PANEL)
+                .into_iter()
+                .filter(|&(start, _)| start >= BODY_TOP as u32)
+                .collect::<Vec<_>>()
+        };
+        let runs = body_panels(&img_no_q);
+        assert_eq!(runs.len(), 3, "4 running jobs must fit inside 3 panel rows");
+
+        // With queue as well: still 3 panel rows.
+        snap.ci.queued = Some(5);
+        snap.ci.oldest_queued_secs = Some(900);
+        let img_q = render(Page::Ci, &snap, &cfg, 2000, (0, 1), true, &I18n::english());
+        assert_eq!(body_panels(&img_q).len(), 3);
+
+        // External page with 4 metrics -> group 0 has 3 cards, group 1 has 1 card.
+        for i in 0..4 {
+            snap.external.push(crate::model::ExternalMetric {
+                source: "ups".into(),
+                label: format!("Metric {i}"),
+                value: format!("{i} %"),
+            });
+        }
+        let ext0 = render(
+            Page::External(0),
+            &snap,
+            &cfg,
+            2000,
+            (0, 1),
+            true,
+            &I18n::english(),
+        );
+        let ext1 = render(
+            Page::External(1),
+            &snap,
+            &cfg,
+            2000,
+            (0, 1),
+            true,
+            &I18n::english(),
+        );
+        assert_eq!(body_panels(&ext0).len(), 3);
+        assert_eq!(body_panels(&ext1).len(), 1);
+    }
+
+    #[test]
+    fn title_flash_changes_far_fewer_pixels_than_full_flash() {
+        let mut snap = Snapshot::default();
+        snap.health.problems.push(Problem {
+            class: ProblemClass::Outage,
+            severity: Severity::Critical,
+            subject: "db".into(),
+            ..Problem::default()
+        });
+        let title_cfg =
+            Config::parse("[display]\ndevice = \"/dev/ttyACM0\"\n[alarms]\nflash = \"title\"\n")
+                .unwrap();
+        let full_cfg =
+            Config::parse("[display]\ndevice = \"/dev/ttyACM0\"\n[alarms]\nflash = \"full\"\n")
+                .unwrap();
+
+        let count_diff = |cfg: &Config| -> usize {
+            let a = render_canvas(Page::Alarm, &snap, cfg, 0, (0, 1), true, &I18n::english());
+            let b = render_canvas(Page::Alarm, &snap, cfg, 0, (0, 1), false, &I18n::english());
+            a.rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b.rgba().as_chunks::<4>().0.iter())
+                .filter(|(pa, pb)| pa != pb)
+                .count()
+        };
+        let title_diff = count_diff(&title_cfg);
+        let full_diff = count_diff(&full_cfg);
+        assert!(
+            title_diff > 0 && title_diff * 5 < full_diff,
+            "title={title_diff}, full={full_diff}"
+        );
     }
 
     // ------------------------------------------------- pixel-perfect checks

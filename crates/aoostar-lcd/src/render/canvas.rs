@@ -322,6 +322,11 @@ impl Canvas {
         self.text(x, baseline, align, fitted.0, &fitted.1)
     }
 
+    /// Tightly packed RGBA8888 pixel buffer of the opaque pixmap.
+    pub fn rgba(&self) -> &[u8] {
+        self.pixmap.data()
+    }
+
     pub fn into_rgb(self) -> RgbImage {
         let (width, height) = (self.pixmap.width(), self.pixmap.height());
         let mut out = RgbImage::new(width, height);
@@ -398,7 +403,7 @@ mod tests {
     #[test]
     fn fit_shrinks_then_truncates_within_width() {
         let style = Style::new(40.0, Weight::Bold, TEXT);
-        let (fitted, text) = fit(style, 28.0, 120.0, "homelab-compose-very-long-name");
+        let (fitted, text) = fit(style, 28.0, 120.0, "example-service-very-long-name");
         assert_eq!(fitted.size, 28.0);
         assert!(text.ends_with('…'));
         assert!(Canvas::measure(fitted, &text) <= 120.0);

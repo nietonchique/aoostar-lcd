@@ -1,11 +1,23 @@
 //! Runtime configuration (`/etc/aoostar-lcd.toml`).
 
-use anyhow::{Context, bail};
-use serde::Deserialize;
+pub mod display;
+pub mod policy;
+pub mod sources;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use anyhow::{Context, bail};
+use serde::Deserialize;
+
 use crate::model::DiskKind;
+
+pub use display::DisplayConfig;
+pub use policy::{
+    AlarmFlash, AlarmsConfig, AlertLabels, AlertsConfig, CiConfig, CiProvider, FailedUnitsMode,
+    GiteaConfig, ServicesConfig, TemplateScope, WoodpeckerConfig,
+};
+pub use sources::{ExternalSourceConfig, HwmonConfig, SourceId, SourcesConfig};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,43 +38,14 @@ pub struct Config {
     #[serde(default)]
     pub alerts: Option<AlertsConfig>,
     #[serde(default)]
+    pub alarms: AlarmsConfig,
+    #[serde(default)]
     pub ci: CiConfig,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DisplayConfig {
-    /// Serial device of the front LCD.
-    pub device: PathBuf,
-    /// Panel UI language: "auto" (follow the system locale, fall back to
-    /// English) or a code with an `i18n/<code>.toml` table, embedded or
-    /// found in `i18n_dir`.
-    #[serde(default = "default_language")]
-    pub language: String,
-    /// Extra or overridden translation tables (`<dir>/<code>.toml`).
     #[serde(default)]
-    pub i18n_dir: Option<PathBuf>,
-    /// Seconds each page stays on screen.
-    #[serde(default = "default_page_seconds")]
-    pub page_seconds: u64,
-    /// Heartbeat file touched after every frame successfully sent to the LCD.
-    #[serde(default = "default_heartbeat")]
-    pub heartbeat: PathBuf,
-    /// Offset of the wall clock shown in the status bar (Granite runs in UTC).
-    #[serde(default)]
-    pub clock_utc_offset_minutes: i32,
-}
-
-const fn default_page_seconds() -> u64 {
-    10
-}
-
-fn default_language() -> String {
-    "auto".to_owned()
-}
-
-fn default_heartbeat() -> PathBuf {
-    PathBuf::from("/run/aoostar-lcd/heartbeat")
+    pub sources: SourcesConfig,
+    /// Optional local JSON files providing extra metrics and alerts.
+    #[serde(default, rename = "external")]
+    pub external: Vec<ExternalSourceConfig>,
 }
 
 /// `[warn, critical]` boundaries. Values at or above a boundary take its colour.
@@ -163,60 +146,6 @@ pub struct ZfsConfig {
     pub pools: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ServicesConfig {
-    /// Every loaded instance of these template units must be active.
-    pub templates: Vec<String>,
-    /// Individual units that must be active.
-    pub units: Vec<String>,
-    /// `<dir>/<name>` or `<dir>/ALL` marks a stopped unit as intentional.
-    pub maintenance_dir: PathBuf,
-    pub docker_socket: PathBuf,
-    /// Boot window: the startup page replaces the rotation until every
-    /// watched service is active or this many seconds have passed since boot.
-    #[serde(default = "default_startup_window_secs")]
-    pub startup_window_secs: u64,
-}
-
-const fn default_startup_window_secs() -> u64 {
-    600
-}
-
-impl Default for ServicesConfig {
-    fn default() -> Self {
-        Self {
-            templates: Vec::new(),
-            units: Vec::new(),
-            maintenance_dir: PathBuf::from("/run/homelab/maintenance"),
-            docker_socket: PathBuf::from("/run/docker.sock"),
-            startup_window_secs: default_startup_window_secs(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AlertsConfig {
-    /// Grafana base URL reachable from the host, e.g. `http://172.16.7.2:3000`.
-    pub grafana_url: String,
-    /// Host header Grafana expects (it redirects other hosts to its root URL).
-    pub grafana_host: Option<String>,
-    /// Root-only file with a Viewer service-account token.
-    pub token_file: PathBuf,
-    /// `alert_family` labels that mean "something is unavailable".
-    pub outage_families: Vec<String>,
-    /// Alerts whose `node` label differs are prefixed with their node name.
-    pub local_node: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct CiConfig {
-    /// Prometheus base URL for Woodpecker queue metrics; omitted = queue unknown.
-    pub prometheus_url: Option<String>,
-}
-
 impl Config {
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text =
@@ -230,10 +159,35 @@ impl Config {
         Ok(config)
     }
 
-    fn validate(&self) -> anyhow::Result<()> {
-        if self.display.page_seconds == 0 {
-            bail!("display.page_seconds must be positive");
+    /// Non-fatal configuration notices printed by `check` and `run`.
+    pub fn warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        if self.ci.prometheus_url.is_some()
+            && !self.ci.has_queue_query()
+            && self.sources.queue.enabled != Some(false)
+        {
+            warnings.push(
+                "ci.prometheus_url is set without ci.queue_query; Prometheus queue polling is skipped until ci.queue_query is configured".to_owned(),
+            );
         }
+        warnings
+    }
+
+    pub fn source_enabled(&self, id: SourceId) -> bool {
+        self.sources.is_enabled(id, self)
+    }
+
+    pub fn source_required(&self, id: SourceId) -> bool {
+        self.sources.is_required(id, self)
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        self.display.validate()?;
+        self.services.validate()?;
+        if let Some(alerts) = &self.alerts {
+            alerts.validate()?;
+        }
+        self.ci.validate()?;
         if self.zfs.as_ref().is_some_and(|zfs| zfs.pools.is_empty()) {
             bail!("zfs.pools must name at least one pool");
         }
@@ -276,6 +230,8 @@ impl Config {
                 bail!("thresholds.{name}: warning must not exceed critical");
             }
         }
+        self.sources.validate(self)?;
+        sources::validate_externals(&self.external, &self.sources)?;
         Ok(())
     }
 }
@@ -286,10 +242,13 @@ mod tests {
 
     #[test]
     fn example_config_is_valid() {
-        let text = include_str!("../../../config.example.toml");
+        let text = include_str!("../../../../config.example.toml");
         let config = Config::parse(text).unwrap();
         assert_eq!(config.display.language, "en");
-        assert!(config.services.units.contains(&"docker.service".to_owned()));
+        assert!(!config.source_enabled(SourceId::Docker));
+        assert!(!config.source_enabled(SourceId::Gpu));
+        assert_eq!(config.services.units, Vec::<String>::new());
+        assert_eq!(config.services.templates, Vec::<String>::new());
     }
 
     #[test]
@@ -327,5 +286,89 @@ mod tests {
         )
         .unwrap_err();
         assert!(nan.to_string().contains("finite"));
+    }
+
+    #[test]
+    fn validates_sources_pages_and_externals() {
+        // Unknown source key fails.
+        let err = Config::parse(
+            "[display]\ndevice = \"/dev/ttyACM0\"\n[sources.bogus]\nenabled = true\n",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("bogus"));
+
+        // Zero interval fails.
+        let err = Config::parse(
+            "[display]\ndevice = \"/dev/ttyACM0\"\n[sources.systemd]\ninterval_secs = 0\n",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("interval_secs"));
+
+        // Enabling alerts without [alerts] fails.
+        let err = Config::parse(
+            "[display]\ndevice = \"/dev/ttyACM0\"\n[sources.alerts]\nenabled = true\n",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("[alerts]"));
+
+        // Enabling queue without queue_query fails, while legacy prometheus_url alone warns.
+        let err = Config::parse(
+            "[display]\ndevice = \"/dev/ttyACM0\"\n[ci]\nprometheus_url = \"http://prom\"\n[sources.queue]\nenabled = true\n",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("ci.queue_query"));
+
+        let legacy = Config::parse(
+            "[display]\ndevice = \"/dev/ttyACM0\"\n[ci]\nprometheus_url = \"http://prom\"\n",
+        )
+        .unwrap();
+        assert!(!legacy.source_enabled(SourceId::Queue));
+        assert_eq!(legacy.warnings().len(), 1);
+
+        // Display pages: reject unknown, takeover, duplicate, no permanent page.
+        assert!(
+            Config::parse("[display]\ndevice = \"/dev/ttyACM0\"\npages = [\"alarm\", \"home\"]\n")
+                .is_err()
+        );
+        assert!(
+            Config::parse("[display]\ndevice = \"/dev/ttyACM0\"\npages = [\"ci\", \"problems\"]\n")
+                .is_err()
+        );
+        assert!(
+            Config::parse("[display]\ndevice = \"/dev/ttyACM0\"\npages = [\"home\", \"home\"]\n")
+                .is_err()
+        );
+        assert!(
+            Config::parse("[display]\ndevice = \"/dev/ttyACM0\"\npages = [\"home\", \"bogus\"]\n")
+                .is_err()
+        );
+
+        // External rejects /proc, relative, .., max_age < interval.
+        assert!(
+            Config::parse(
+                "[display]\ndevice = \"/dev/ttyACM0\"\n[[external]]\nid = \"a\"\npath = \"/proc/uptime\"\ninterval_secs = 5\nmax_age_secs = 15\n"
+            )
+            .is_err()
+        );
+        assert!(
+            Config::parse(
+                "[display]\ndevice = \"/dev/ttyACM0\"\n[[external]]\nid = \"a\"\npath = \"/tmp/../etc/x.json\"\ninterval_secs = 5\nmax_age_secs = 15\n"
+            )
+            .is_err()
+        );
+        assert!(
+            Config::parse(
+                "[display]\ndevice = \"/dev/ttyACM0\"\n[[external]]\nid = \"a\"\npath = \"/tmp/x.json\"\ninterval_secs = 10\nmax_age_secs = 5\n"
+            )
+            .is_err()
+        );
+
+        // Template without trailing @ rejected.
+        assert!(
+            Config::parse(
+                "[display]\ndevice = \"/dev/ttyACM0\"\n[services]\ntemplates = [\"stack\"]\n"
+            )
+            .is_err()
+        );
     }
 }

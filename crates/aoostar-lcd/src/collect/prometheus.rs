@@ -1,10 +1,9 @@
-//! Woodpecker queue depth and oldest queued task age from Prometheus.
+//! CI queue depth and oldest queued task age from Prometheus via user-configured `PromQL`.
 
 use anyhow::{Context, anyhow};
 use serde_json::Value;
 
-const QUEUED_QUERY: &str = "sum(homelab_woodpecker_queued_tasks)";
-const OLDEST_QUERY: &str = "max(homelab_woodpecker_oldest_queued_task_age_seconds)";
+use crate::config::CiConfig;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Queue {
@@ -12,9 +11,26 @@ pub struct Queue {
     pub oldest_secs: Option<u64>,
 }
 
-pub fn fetch(base_url: &str) -> anyhow::Result<Queue> {
-    let queued = query(base_url, QUEUED_QUERY)?;
-    let oldest = query(base_url, OLDEST_QUERY)?;
+pub fn fetch(config: &CiConfig) -> anyhow::Result<Queue> {
+    let base_url = config
+        .prometheus_url
+        .as_deref()
+        .ok_or_else(|| anyhow!("ci.prometheus_url not configured"))?;
+    let queue_query = config
+        .queue_query
+        .as_deref()
+        .filter(|q| !q.trim().is_empty())
+        .ok_or_else(|| anyhow!("ci.queue_query not configured"))?;
+
+    let queued = query(base_url, queue_query)?;
+    let oldest = match config
+        .oldest_query
+        .as_deref()
+        .filter(|q| !q.trim().is_empty())
+    {
+        Some(expr) => query(base_url, expr)?,
+        None => None,
+    };
     Ok(Queue {
         // An empty `sum` means nothing is queued.
         queued: Some(to_count(queued.unwrap_or(0.0))),
@@ -28,14 +44,18 @@ fn to_count(value: f64) -> u32 {
 
 fn query(base_url: &str, expression: &str) -> anyhow::Result<Option<f64>> {
     let url = format!("{}/api/v1/query", base_url.trim_end_matches('/'));
-    let body = super::http_agent()
+    let response = super::http_agent()
         .get(&url)
         .query("query", expression)
         .call()
         .map_err(|error| match error {
             ureq::Error::Status(code, _) => anyhow!("prometheus HTTP {code}"),
             ureq::Error::Transport(transport) => anyhow!("prometheus {}", transport.kind()),
-        })?
+        })?;
+    if response.status() != 200 {
+        anyhow::bail!("prometheus HTTP {}", response.status());
+    }
+    let body = response
         .into_string()
         .context("reading prometheus response")?;
     parse_scalar(&body)
@@ -95,5 +115,57 @@ mod tests {
         assert_eq!(to_count(2.6), 3);
         assert_eq!(to_count(-4.0), 0);
         assert_eq!(to_count(1e20), u32::MAX);
+    }
+
+    #[test]
+    fn fetches_configured_promql_and_errors_when_unavailable() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let mut seen_queries = Vec::new();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                seen_queries.push(req.lines().next().unwrap_or("").to_owned());
+                let body = if req.contains("custom_oldest") {
+                    r#"{"status":"success","data":{"result":[{"value":[1,"95"]}]}}"#
+                } else {
+                    r#"{"status":"success","data":{"result":[{"value":[1,"4"]}]}}"#
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+            }
+            seen_queries
+        });
+
+        let cfg = CiConfig {
+            prometheus_url: Some(format!("http://{addr}")),
+            queue_query: Some("sum(custom_queued)".into()),
+            oldest_query: Some("max(custom_oldest)".into()),
+            ..CiConfig::default()
+        };
+        let q = fetch(&cfg).unwrap();
+        assert_eq!(q.queued, Some(4));
+        assert_eq!(q.oldest_secs, Some(95));
+        let seen = server.join().unwrap();
+        assert!(seen[0].contains("custom_queued"));
+        assert!(seen[1].contains("custom_oldest"));
+
+        // Closed port -> error.
+        let err_cfg = CiConfig {
+            prometheus_url: Some("http://127.0.0.1:1".into()),
+            queue_query: Some("sum(x)".into()),
+            ..CiConfig::default()
+        };
+        assert!(fetch(&err_cfg).is_err());
     }
 }

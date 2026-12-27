@@ -296,14 +296,54 @@ pub(super) fn problems(canvas: &mut Canvas, view: &View<'_>) {
     }
 }
 
+pub(super) fn external(canvas: &mut Canvas, view: &View<'_>, group: usize) {
+    const ROWS: usize = crate::render::EXTERNAL_PAGE_SIZE;
+    let list = &view.snapshot.external;
+    if list.is_empty() {
+        empty_message(canvas, view.strings.t("external.none"));
+        return;
+    }
+    let groups = list.len().div_ceil(ROWS);
+    let page_idx = group.min(groups.saturating_sub(1));
+    let slice = &list[page_idx * ROWS..list.len().min((page_idx + 1) * ROWS)];
+    let row_height = (BODY_HEIGHT - GAP * (ROWS as f32 - 1.0)) / ROWS as f32;
+    let left = MARGIN + PAD;
+
+    for (row, metric) in slice.iter().enumerate() {
+        let y = BODY_TOP + row as f32 * (row_height + GAP);
+        card(canvas, MARGIN, y, WIDTH - 2.0 * MARGIN, row_height, None);
+        let label = format!("{} · {}", metric.source, metric.label);
+        let value_max = (WIDTH - 2.0 * MARGIN - 2.0 * PAD) * 0.42;
+        let (value_style, value_text) =
+            fit(VALUE_M.color(TEXT), MIN_SIZE, value_max, &metric.value);
+        let value_width = canvas.text(
+            RIGHT_EDGE,
+            center_baseline(y, row_height, value_style, &value_text),
+            Align::Right,
+            value_style,
+            &value_text,
+        );
+        let label_max = (RIGHT_EDGE - value_width - 24.0 - left).max(40.0);
+        let (label_style, label_text) = fit(TITLE.color(TEXT), MIN_SIZE, label_max, &label);
+        canvas.text(
+            left,
+            center_baseline(y, row_height, label_style, &label_text),
+            Align::Left,
+            label_style,
+            &label_text,
+        );
+    }
+}
+
 pub(super) fn ci(canvas: &mut Canvas, view: &View<'_>) {
     const ROWS: usize = 3;
     let strings = view.strings;
     let ci = &view.snapshot.ci;
     let row_height = (BODY_HEIGHT - GAP * (ROWS as f32 - 1.0)) / ROWS as f32;
     let queued = ci.queued.unwrap_or(0);
-    // The queue gets its own row when something waits; pipelines fill the rest.
-    let pipeline_rows = if queued > 0 { ROWS - 1 } else { ROWS };
+    // Reserve one shared bottom row whenever queue > 0 or running exceeds ROWS.
+    let has_footer = queued > 0 || ci.running.len() > ROWS;
+    let pipeline_rows = if has_footer { ROWS - 1 } else { ROWS };
     let shown = ci.running.len().min(pipeline_rows);
     let left = MARGIN + PAD;
     let row_y = |row: usize| BODY_TOP + row as f32 * (row_height + GAP);
@@ -316,12 +356,16 @@ pub(super) fn ci(canvas: &mut Canvas, view: &View<'_>) {
     for (row, pipeline) in ci.running.iter().take(shown).enumerate() {
         let y = row_y(row);
         card(canvas, MARGIN, y, WIDTH - 2.0 * MARGIN, row_height, None);
-        let elapsed = (view.now - pipeline.started_at).max(0);
-        let clock_style = VALUE_M.color(match view.ci_tone(elapsed) {
-            Tone::Normal => TEXT,
-            tone => tone_color(tone),
-        });
-        let clock_text = stopwatch(elapsed);
+        let (clock_style, clock_text) = if pipeline.started_at > 0 {
+            let elapsed = (view.now - pipeline.started_at).max(0);
+            let style = VALUE_M.color(match view.ci_tone(elapsed) {
+                Tone::Normal => TEXT,
+                tone => tone_color(tone),
+            });
+            (style, stopwatch(elapsed))
+        } else {
+            (VALUE_M.color(MUTED), "--".to_owned())
+        };
         let clock_width = canvas.text(
             RIGHT_EDGE,
             center_baseline(y, row_height, clock_style, &clock_text),
@@ -330,6 +374,7 @@ pub(super) fn ci(canvas: &mut Canvas, view: &View<'_>) {
             &clock_text,
         );
         let max = RIGHT_EDGE - clock_width - 24.0 - left;
+        let is_gitea = pipeline.provider == "gitea";
         let repo = pipeline
             .repo
             .rsplit_once('/')
@@ -345,52 +390,74 @@ pub(super) fn ci(canvas: &mut Canvas, view: &View<'_>) {
         let (title_baseline, detail_baseline) =
             two_line_baselines(y, row_height, fitted, &text, DETAIL, &detail, 12.0);
         let width = canvas.text(left, title_baseline, Align::Left, fitted, &text);
-        let number = format!("#{}", pipeline.number);
-        if width + 12.0 + Canvas::measure(LABEL, &number) <= max {
+        let badge = if is_gitea {
+            if pipeline.number > 0 {
+                format!("Gitea · task {}", pipeline.number)
+            } else {
+                "Gitea".to_owned()
+            }
+        } else if pipeline.number > 0 {
+            format!("#{}", pipeline.number)
+        } else {
+            String::new()
+        };
+        if !badge.is_empty() && width + 12.0 + Canvas::measure(LABEL, &badge) <= max {
             canvas.text(
                 left + width + 12.0,
                 title_baseline,
                 Align::Left,
                 LABEL,
-                &number,
+                &badge,
             );
         }
         canvas.text_fit(left, detail_baseline, Align::Left, DETAIL, max, &detail);
     }
 
-    let hidden = ci.running.len() - shown;
-    if queued > 0 || hidden > 0 {
+    let hidden = ci.running.len().saturating_sub(shown);
+    if has_footer {
         let y = row_y(shown);
         card(canvas, MARGIN, y, WIDTH - 2.0 * MARGIN, row_height, None);
-        let mut parts = Vec::new();
-        if queued > 0 {
-            parts.push(format!("{} {queued}", strings.t("ci.queue")));
-            if let Some(oldest) = ci.oldest_queued_secs {
-                parts.push(format!(
-                    "{} {}",
-                    strings.t("ci.waiting"),
-                    strings.age(oldest as i64)
-                ));
-            }
-        }
+        // Priority order: hidden count and queue depth first; shorten/drop waiting age first.
+        let mut primary = Vec::new();
         if hidden > 0 {
-            parts.push(strings.tf("ci.more_running", &[("n", &hidden.to_string())]));
+            primary.push(strings.tf("ci.more_running", &[("n", &hidden.to_string())]));
         }
+        if queued > 0 {
+            primary.push(format!("{} {queued}", strings.t("ci.queue")));
+        }
+        let primary_text = primary.join(" · ");
+        let waiting_text = if queued > 0 {
+            ci.oldest_queued_secs
+                .map(|oldest| format!("{} {}", strings.t("ci.waiting"), strings.age(oldest as i64)))
+        } else {
+            None
+        };
         let wait_tone = ci
             .oldest_queued_secs
             .filter(|_| queued > 0)
             .map_or(Tone::Normal, |oldest| view.ci_tone(oldest as i64));
-        let line = parts.join(" · ");
         let style = TITLE.color(match wait_tone {
             Tone::Normal => MUTED,
             tone => tone_color(tone),
         });
+        let avail = RIGHT_EDGE - left;
+        let line = match waiting_text {
+            Some(wait) => {
+                let full = format!("{primary_text} · {wait}");
+                if Canvas::measure(style.size(MIN_SIZE), &full) <= avail {
+                    full
+                } else {
+                    primary_text
+                }
+            }
+            None => primary_text,
+        };
         canvas.text_fit(
             left,
             center_baseline(y, row_height, style, &line),
             Align::Left,
             style,
-            RIGHT_EDGE - left,
+            avail,
             &line,
         );
     }

@@ -1,9 +1,10 @@
-//! GPU 0 utilisation, temperature, power and memory via `nvidia-smi`.
+//! GPU utilisation, temperature, power and memory via `nvidia-smi`.
 
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
 
+use crate::config::Config;
 use crate::model::Gpu;
 
 use super::proc;
@@ -11,17 +12,18 @@ use super::proc;
 /// `nvidia-smi` can hang when the GPU is wedged.
 const NVIDIA_SMI_TIMEOUT: Duration = Duration::from_secs(3);
 
-pub fn read() -> anyhow::Result<Gpu> {
-    let output = proc::run(
-        "nvidia-smi",
-        &[
-            "--id=0",
-            "--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total",
-            "--format=csv,noheader,nounits",
-        ],
-        NVIDIA_SMI_TIMEOUT,
-    )
-    .context("nvidia-smi")?;
+pub fn read(config: &Config) -> anyhow::Result<Gpu> {
+    let mut args: Vec<String> = Vec::with_capacity(3);
+    if let Some(device) = &config.sources.gpu.device {
+        args.push(format!("--id={device}"));
+    }
+    args.push(
+        "--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total"
+            .to_owned(),
+    );
+    args.push("--format=csv,noheader,nounits".to_owned());
+
+    let output = proc::run("nvidia-smi", &args, NVIDIA_SMI_TIMEOUT).context("nvidia-smi")?;
     if !output.success {
         bail!("nvidia-smi failed");
     }

@@ -26,6 +26,7 @@ bytes = ["B", "KB", "MB", "GB", "TB", "PB"]
 title = "ALARM"
 missing = "missing"
 smart_failed = "SMART FAILED"
+pool_errors = "pool errors"
 service_down = "down"
 more = "and {n} more"
 
@@ -78,6 +79,9 @@ no_data = "no data"
 [space]
 none = "no volumes configured"
 gone = "gone"
+
+[external]
+none = "no external metrics"
 
 [phase]
 startup = "STARTUP"

@@ -6,20 +6,24 @@ mod model;
 mod render;
 mod shutdown;
 
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
 use anyhow::Context;
 use asterctl_lcd::AooScreenBuilder;
 use clap::{Parser, Subcommand};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::collect::{Collector, collect_once};
 use crate::config::Config;
 use crate::model::Snapshot;
-use crate::render::{Rotation, render, render_all};
+use crate::render::i18n::I18n;
+use crate::render::{Rotation, render_all, render_canvas};
 
 const DEFAULT_CONFIG: &str = "/etc/aoostar-lcd.toml";
-const FRAME_INTERVAL: Duration = Duration::from_secs(1);
-const FULL_REFRESH: Duration = Duration::from_secs(30);
+const SIGNAL_SLEEP_SLICE: Duration = Duration::from_millis(100);
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -30,7 +34,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Drive the LCD: collect, render and send one frame per second.
+    /// Drive the LCD: collect, render and send frames at the configured cadence.
     Run {
         #[arg(long, default_value = DEFAULT_CONFIG)]
         config: PathBuf,
@@ -91,16 +95,18 @@ fn main() -> anyhow::Result<()> {
 
 pub(crate) fn open_screen(config: &Config) -> anyhow::Result<asterctl_lcd::AooScreen> {
     let device = config.display.device.to_string_lossy();
-    let mut screen = AooScreenBuilder::new()
-        .open_device(&device)
-        .context("opening LCD")?;
+    let mut builder = AooScreenBuilder::new();
+    builder.batch_chunks(config.display.batch_chunks);
+    let mut screen = builder.open_device(&device).context("opening LCD")?;
     screen.init().context("initialising LCD")?;
     Ok(screen)
 }
 
 pub(crate) fn switch_off(config: &Config) -> anyhow::Result<()> {
     let device = config.display.device.to_string_lossy();
-    AooScreenBuilder::new()
+    let mut builder = AooScreenBuilder::new();
+    builder.batch_chunks(config.display.batch_chunks);
+    builder
         .open_device(&device)
         .context("opening LCD")?
         .off()
@@ -113,32 +119,85 @@ pub(crate) fn unix_now() -> i64 {
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
+fn sleep_interruptible(duration: Duration, stop: &AtomicBool) {
+    let deadline = Instant::now() + duration;
+    while !stop.load(Ordering::Relaxed) {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            break;
+        }
+        thread::sleep(rem.min(SIGNAL_SLEEP_SLICE));
+    }
+}
+
 fn run(config: &Config) -> anyhow::Result<()> {
-    let mut screen = open_screen(config)?;
-    let strings = render::i18n::I18n::load(config)?;
+    // Validate translations and emit config warnings before opening the serial port.
+    let strings = I18n::load(config)?;
+    for warning in config.warnings() {
+        eprintln!("aoostar-lcd: warning: {warning}");
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))
+        .context("registering SIGTERM handler")?;
+    signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))
+        .context("registering SIGINT handler")?;
+
     let mut collector = Collector::start(config);
     let mut rotation = Rotation::new(Instant::now());
+    let mut screen: Option<asterctl_lcd::AooScreen> = None;
+    let mut backoff = Duration::from_secs(1);
+    let reconnect_max = config.display.reconnect_max();
+    let frame_interval = config.display.frame_interval();
+    let full_refresh = config.display.full_refresh();
+
+    let mut disconnected = false;
     let mut heartbeat_failed = false;
     let mut flash = false;
     let mut last_page = None;
     let mut last_full = Instant::now();
+
     eprintln!("aoostar-lcd {} running", env!("CARGO_PKG_VERSION"));
-    loop {
+
+    while !stop.load(Ordering::Relaxed) {
+        if screen.is_none() {
+            match open_screen(config) {
+                Ok(opened) => {
+                    if disconnected {
+                        eprintln!("aoostar-lcd: display reconnected");
+                        disconnected = false;
+                    }
+                    backoff = Duration::from_secs(1);
+                    last_page = None;
+                    screen = Some(opened);
+                }
+                Err(error) => {
+                    if !disconnected {
+                        eprintln!("aoostar-lcd: display unavailable ({error:#}); retrying");
+                        disconnected = true;
+                    }
+                    sleep_interruptible(backoff, &stop);
+                    backoff = backoff.saturating_mul(2).min(reconnect_max);
+                    continue;
+                }
+            }
+        }
+
         let tick = Instant::now();
         let snapshot = collector.snapshot();
         let (page, index, count) = rotation.tick(&snapshot, config, &strings, tick);
-        // The panel occasionally drops chunks of a differential update, which
-        // leaves fragments of the previous page behind. Send a full frame on
-        // every page change and at least every FULL_REFRESH to heal that.
-        if last_page != Some(page) || tick.duration_since(last_full) >= FULL_REFRESH {
-            screen.clear_cache();
+
+        let Some(active_screen) = screen.as_mut() else {
+            continue;
+        };
+        if last_page != Some(page) || tick.duration_since(last_full) >= full_refresh {
+            active_screen.clear_cache();
             last_full = tick;
             last_page = Some(page);
         }
-        // A full-screen alarm repaint takes ~1.3 s on this panel; flipping the
-        // phase per frame keeps the blink regular regardless of frame time.
+
         flash = !flash;
-        let frame = render(
+        let canvas = render_canvas(
             page,
             &snapshot,
             config,
@@ -147,9 +206,16 @@ fn run(config: &Config) -> anyhow::Result<()> {
             flash,
             &strings,
         );
-        // A write error usually means the USB device went away; exit and let
-        // systemd restart the service once the device is back.
-        screen.send_image(&frame).context("sending frame")?;
+
+        if let Err(error) = active_screen.send_rgba(canvas.rgba()) {
+            eprintln!("aoostar-lcd: frame send failed ({error:#}); reconnecting");
+            screen = None;
+            last_page = None;
+            disconnected = true;
+            backoff = Duration::from_secs(1);
+            continue;
+        }
+
         if let Err(error) = std::fs::write(&config.display.heartbeat, unix_now().to_string()) {
             if !heartbeat_failed {
                 eprintln!(
@@ -161,14 +227,24 @@ fn run(config: &Config) -> anyhow::Result<()> {
         } else {
             heartbeat_failed = false;
         }
-        std::thread::sleep(FRAME_INTERVAL.saturating_sub(tick.elapsed()));
+
+        sleep_interruptible(frame_interval.saturating_sub(tick.elapsed()), &stop);
     }
+
+    // Release the serial device cleanly before ExecStopPost runs.
+    drop(screen);
+    drop(collector);
+    Ok(())
 }
 
 fn check(config: &Config) -> anyhow::Result<()> {
+    let strings = I18n::load(config)?;
+    for warning in config.warnings() {
+        eprintln!("aoostar-lcd: warning: {warning}");
+    }
     render::canvas::check_fonts().context("embedded fonts")?;
     let snapshot = collect_once(config);
-    for (page, frame) in render_all(&snapshot, config, snapshot.taken_at) {
+    for (page, frame) in render_all(&snapshot, config, snapshot.taken_at, &strings) {
         anyhow::ensure!(
             frame.dimensions() == asterctl_lcd::DISPLAY_SIZE,
             "page {} rendered at {:?}",
@@ -189,6 +265,7 @@ fn check(config: &Config) -> anyhow::Result<()> {
 }
 
 fn preview(config: &Config, fixture: &Path, out_dir: &Path) -> anyhow::Result<()> {
+    let strings = I18n::load(config)?;
     let text = std::fs::read_to_string(fixture)
         .with_context(|| format!("reading {}", fixture.display()))?;
     let snapshot: Snapshot = serde_json::from_str(&text).context("parsing snapshot")?;
@@ -198,7 +275,7 @@ fn preview(config: &Config, fixture: &Path, out_dir: &Path) -> anyhow::Result<()
     } else {
         unix_now()
     };
-    for (page, frame) in render_all(&snapshot, config, now) {
+    for (page, frame) in render_all(&snapshot, config, now, &strings) {
         let path = out_dir.join(format!("{}.png", page.slug()));
         frame
             .save(&path)

@@ -1,5 +1,28 @@
 # Changelog
 
+## v1.2.0 — 2026-12-27
+
+### Added
+- Independent per-source worker threads and `[sources.<id>]` configuration (`enabled`, `interval_secs`, `required`, `grace_intervals`, `snapshot_timeout_secs`, `max_external`)
+- Configurable hwmon chip/label selectors (`[sources.hwmon]`), GPU device selector (`[sources.gpu] device`), and rotating page list / per-page durations (`[display] pages`, `[display.durations]`)
+- `[alarms]` takeover policy (`services`, `missing_disk`, `smart_failed`, `pool_unhealthy`, `pool_errors`, `flash = "title" | "full" | "off"`)
+- Multi-provider Docker CI classifiers (`[ci] providers = ["woodpecker", "gitea"]`) and configurable Prometheus queue PromQL (`[ci] queue_query`, `oldest_query`)
+- Safe local JSON `[[external]]` metric/alert sources and rotating `Page::External`
+- `AooScreen::send_rgba`, configurable serial packet batching (`batch_chunks`), automatic USB reconnect with backoff, and graceful SIGTERM/SIGINT shutdown
+
+### Changed
+- `systemd` discovery defaults to `template_scope = "enabled"` with `UnitFileState` and `Names` alias resolution; `services.failed_units = "all" | "off"`
+- Alert grouping separates outages from alerts and respects local-only maintenance flags and configurable `[alerts.labels]` / `node_prefix` / `critical_values`
+- `ureq` TLS enabled for HTTPS Alertmanager/Prometheus endpoints; subprocess capture uses non-blocking `rustix` I/O, `LC_ALL=C`, and a background reaper
+- Systemd units decouple from fixed USB device paths and add verified sandboxing directives; `.deb` no longer auto-enables on fresh install and `.rpm` marks `/etc/aoostar-lcd.toml` as `config(noreplace)`
+- `packaging/install.sh` uses `/releases/latest`, HTTPS-only downloads, `SHA256SUMS.txt` verification, and safe Arch tarball/pacman handling
+
+### Fixed
+- Prevent mixed Warning Outage + Critical Alert from falsely escalating to a full-screen critical alarm
+- Prevent multi-alarm headline/grid overlap and CI overflow clipping
+- Count only `inactive`/`failed` units as stopped during shutdown, map `kexec.target` to reboot, and bound shutdown queries to the overall deadline
+- Accept explicit `smart_status.passed = false` without temperature/self-test fields and raise hardware alarms on `ONLINE` ZFS pools with non-zero errors
+
 ## v1.1.2 — 2026-12-03
 
 ### Security

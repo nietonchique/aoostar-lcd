@@ -1,15 +1,12 @@
 [Unit]
 Description=AOOSTAR front LCD dashboard
 Documentation=https://github.com/nietonchique/aoostar-lcd
-# Ordered after what the panel really needs and nothing else: local file
-# systems (the config) and the front-panel serial device itself, so the boot
-# shows as early as the hardware allows with no udev race on the by-id
-# symlink. Deliberately NOT ordered after docker.service: at shutdown the
-# LCD must stop in parallel with the stacks, or the shutdown page would
-# have nothing left to watch.
-After=local-fs.target dev-serial-by\x2did-usb\x2dSynwit_USB_Virtual_COM\x2dif00.device
-Wants=dev-serial-by\x2did-usb\x2dSynwit_USB_Virtual_COM\x2dif00.device
-ConditionPathExists=/dev/serial/by-id/usb-Synwit_USB_Virtual_COM-if00
+# Ordered only after local filesystems so boot starts as early as possible and
+# never depends on a fixed USB device path; the daemon reconnects automatically
+# when the panel appears or re-enumerates. Deliberately NOT ordered after
+# docker.service so shutdown tracks stacks stopping in parallel.
+After=local-fs.target
+ConditionPathExists=/etc/aoostar-lcd.toml
 
 [Service]
 Type=simple
@@ -17,7 +14,7 @@ Type=simple
 ExecStart=/usr/bin/aoostar-lcd run --config /etc/aoostar-lcd.toml
 # Follows a shutdown/reboot for up to 80 s (inside the 90 s stop budget);
 # with no shutdown in progress (manual stop, deploy restart) it just
-# switches the panel off, like the `aoostar-lcd off` hook.
+# switches the panel off.
 ExecStopPost=-/usr/bin/aoostar-lcd shutdown --config /etc/aoostar-lcd.toml
 RuntimeDirectory=aoostar-lcd
 Restart=always
@@ -29,15 +26,19 @@ TasksMax=64
 
 NoNewPrivileges=true
 PrivateTmp=true
+ProtectClock=yes
 ProtectControlGroups=true
 ProtectHome=true
+ProtectHostname=yes
 ProtectKernelLogs=true
 ProtectKernelModules=true
 ProtectKernelTunables=true
 ProtectSystem=strict
+RestrictNamespaces=yes
 RestrictRealtime=true
 RestrictSUIDSGID=true
 LockPersonality=true
+MemoryDenyWriteExecute=yes
 
 [Install]
 WantedBy=multi-user.target

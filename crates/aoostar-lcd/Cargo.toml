@@ -1,6 +1,6 @@
 [package]
 name = "aoostar-lcd"
-version = "1.1.2"
+version = "1.2.0"
 description = "Glanceable front-panel status display for the AOOSTAR WTR MAX home server"
 publish = false
 
@@ -20,12 +20,14 @@ asterctl-lcd = { path = "../asterctl-lcd" }
 clap = { version = "4.5", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 include_dir = "0.7"
-rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+regex = "1.11"
+rustix = { version = "1", default-features = false, features = ["std", "fs", "event"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+signal-hook = "0.3"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 toml = "0.8"
-ureq = { version = "2.12", default-features = false, features = ["json"] }
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
 
 [package.metadata.deb]
 maintainer = "Aleksandr Ryzhkov <nietonchique@users.noreply.github.com>"
@@ -55,10 +57,12 @@ assets = [
 ]
 
 [package.metadata.deb.systemd-units]
-# Defaults are all correct: enable=true, start=true (the unit's
-# ConditionPathExists makes starting a no-op on hardware without the panel),
-# restart-after-upgrade=true, stop-on-upgrade=true. Table must exist for
-# cargo-deb to process the unit.
+# Do not enable or start automatically on fresh install before the user edits
+# /etc/aoostar-lcd.toml; keep restarting an already-active daemon on upgrade.
+enable = false
+start = false
+restart-after-upgrade = true
+stop-on-upgrade = true
 
 # ---------------------------------------------------------------------------
 # RPM (Fedora / CentOS / RHEL / openSUSE) via cargo-generate-rpm
@@ -75,7 +79,7 @@ recommends = { smartmontools = "*" }
 suggests = { zfs = "*" }
 assets = [
     { source = "../../target/release/aoostar-lcd", dest = "/usr/bin/aoostar-lcd", mode = "755" },
-    { source = "../../config.example.toml", dest = "/etc/aoostar-lcd.toml", mode = "644", config = true },
+    { source = "../../config.example.toml", dest = "/etc/aoostar-lcd.toml", mode = "644", config = "noreplace" },
     { source = "../../packaging/systemd/aoostar-lcd.service", dest = "/usr/lib/systemd/system/aoostar-lcd.service", mode = "644" },
     { source = "../../README.md", dest = "/usr/share/doc/aoostar-lcd/README.md", mode = "644", doc = true },
 ]

@@ -5,7 +5,7 @@ use std::fs;
 
 use serde::Deserialize;
 
-use crate::config::AlertsConfig;
+use crate::config::{AlertLabels, AlertsConfig};
 use crate::model::Severity;
 
 /// Reason string used when the token file is missing or empty.
@@ -14,11 +14,11 @@ pub const NO_TOKEN: &str = "no token";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alert {
     pub alertname: String,
-    /// `labels.service`.
+    /// `labels.<service>`.
     pub service: Option<String>,
-    /// `labels.alert_family`.
+    /// `labels.<alert_family>`.
     pub family: Option<String>,
-    /// `labels.node`.
+    /// `labels.<node>`.
     pub node: Option<String>,
     pub severity: Severity,
     /// `annotations.summary`.
@@ -86,14 +86,22 @@ pub fn fetch(config: &AlertsConfig) -> Result<Vec<Alert>, FetchError> {
         ureq::Error::Status(code, _) => FetchError::Failed(format!("HTTP {code}")),
         ureq::Error::Transport(transport) => FetchError::Failed(transport.kind().to_string()),
     })?;
+    if response.status() != 200 {
+        return Err(FetchError::Failed(format!("HTTP {}", response.status())));
+    }
     let body = response
         .into_string()
         .map_err(|_| FetchError::Failed("read error".to_owned()))?;
-    parse_alerts(&body).map_err(|_| FetchError::Failed("bad response".to_owned()))
+    parse_alerts(&body, &config.labels, &config.critical_values)
+        .map_err(|_| FetchError::Failed("bad response".to_owned()))
 }
 
 /// Parses the Alertmanager v2 alert list, keeping only active alerts.
-pub fn parse_alerts(json: &str) -> serde_json::Result<Vec<Alert>> {
+pub fn parse_alerts(
+    json: &str,
+    labels: &AlertLabels,
+    critical_values: &[String],
+) -> serde_json::Result<Vec<Alert>> {
     let raw: Vec<RawAlert> = serde_json::from_str(json)?;
     Ok(raw
         .into_iter()
@@ -113,11 +121,13 @@ pub fn parse_alerts(json: &str) -> serde_json::Result<Vec<Alert>> {
                     .filter(|value| !value.is_empty())
             };
             let alertname = label("alertname").unwrap_or_else(|| "alert".to_owned());
-            let service = label("service");
-            let family = label("alert_family");
-            let node = label("node");
-            let severity = match label("severity").as_deref() {
-                Some("critical") => Severity::Critical,
+            let service = label(&labels.service);
+            let family = label(&labels.alert_family);
+            let node = label(&labels.node);
+            let severity = match label(&labels.severity).as_deref() {
+                Some(value) if critical_values.iter().any(|crit| crit == value) => {
+                    Severity::Critical
+                }
                 _ => Severity::Warning,
             };
             let summary = alert
@@ -216,14 +226,11 @@ mod tests {
 
     #[test]
     fn rfc3339_utc_and_offsets() {
-        // 2026-10-19T08:30:00Z
         let utc = parse_rfc3339("2026-10-19T08:30:00Z").unwrap();
         assert_eq!(utc, 1_792_398_600);
-        // Same instant expressed in +03:00 and -05:30.
         assert_eq!(parse_rfc3339("2026-10-19T11:30:00+03:00"), Some(utc));
         assert_eq!(parse_rfc3339("2026-10-19T03:00:00-05:30"), Some(utc));
         assert_eq!(parse_rfc3339("2026-10-19T11:30:00+0300"), Some(utc));
-        // Fractional seconds are ignored.
         assert_eq!(parse_rfc3339("2026-10-19T08:30:00.123456789Z"), Some(utc));
         assert_eq!(parse_rfc3339("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(parse_rfc3339("2000-03-01T00:00:00Z"), Some(951_868_800));
@@ -246,7 +253,7 @@ mod tests {
     }
 
     const ALERTS: &str = r#"[
-{"labels":{"alertname":"BackupStale","severity":"warning","service":"urbackup","alert_family":"backup-freshness","node":"computer-granite"},
+{"labels":{"alertname":"BackupStale","severity":"warning","service":"backup","alert_family":"backup-freshness","node":"srv-main"},
  "annotations":{"summary":"Backup for client X is stale"},"startsAt":"2026-10-19T08:30:00Z","status":{"state":"active"}},
 {"labels":{"alertname":"ExpectedContainerMissingWarning","severity":"warning","service":"cars","alert_family":"docker-state"},
  "annotations":{},"startsAt":"2026-10-19T11:30:00+03:00","status":{"state":"active"}},
@@ -256,13 +263,14 @@ mod tests {
 
     #[test]
     fn alert_json_parsing() {
-        let alerts = parse_alerts(ALERTS).unwrap();
-        // The suppressed alert is dropped.
+        let labels = AlertLabels::default();
+        let crit = vec!["critical".to_owned()];
+        let alerts = parse_alerts(ALERTS, &labels, &crit).unwrap();
         assert_eq!(alerts.len(), 3);
         assert_eq!(alerts[0].alertname, "BackupStale");
-        assert_eq!(alerts[0].service.as_deref(), Some("urbackup"));
+        assert_eq!(alerts[0].service.as_deref(), Some("backup"));
         assert_eq!(alerts[0].family.as_deref(), Some("backup-freshness"));
-        assert_eq!(alerts[0].node.as_deref(), Some("computer-granite"));
+        assert_eq!(alerts[0].node.as_deref(), Some("srv-main"));
         assert_eq!(
             alerts[0].summary.as_deref(),
             Some("Backup for client X is stale")
@@ -275,7 +283,105 @@ mod tests {
         assert_eq!(alerts[2].severity, Severity::Critical);
         assert_eq!(alerts[2].starts_at, None);
         assert_eq!(alerts[2].summary, None);
-        assert!(parse_alerts("{}").is_err());
-        assert_eq!(parse_alerts("[]").unwrap(), Vec::new());
+        assert!(parse_alerts("{}", &labels, &crit).is_err());
+        assert_eq!(parse_alerts("[]", &labels, &crit).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn custom_label_names_and_critical_values() {
+        let json = r#"[{"labels":{"alertname":"HighTemp","prio":"P1","app":"db","kind":"availability","host":"node-b"},"annotations":{"summary":"hot"}}]"#;
+        let labels = AlertLabels {
+            service: "app".into(),
+            node: "host".into(),
+            alert_family: "kind".into(),
+            severity: "prio".into(),
+        };
+        let crit = vec!["P1".into(), "page".into()];
+        let alerts = parse_alerts(json, &labels, &crit).unwrap();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].service.as_deref(), Some("db"));
+        assert_eq!(alerts[0].node.as_deref(), Some("node-b"));
+        assert_eq!(alerts[0].family.as_deref(), Some("availability"));
+        assert_eq!(alerts[0].severity, Severity::Critical);
+    }
+
+    #[test]
+    fn http_fetch_rejects_redirect_and_reads_custom_labels() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::path::PathBuf;
+        use std::thread;
+
+        let dir = std::env::temp_dir().join(format!(
+            "aoostar-lcd-alert-http-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let token_path = dir.join("token");
+        std::fs::write(&token_path, "secret-token-value\n").unwrap();
+
+        // 1. Redirect (302) must NOT be followed.
+        let redir_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let redir_addr = redir_listener.local_addr().unwrap();
+        let redir_thread = thread::spawn(move || {
+            let (mut stream, _) = redir_listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(
+                b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/leak\r\nContent-Length: 0\r\n\r\n",
+            );
+        });
+        let cfg = AlertsConfig {
+            grafana_url: format!("http://{redir_addr}"),
+            grafana_host: None,
+            token_file: token_path.clone(),
+            outage_families: vec!["availability".into()],
+            local_node: None,
+            node_prefix: None,
+            labels: AlertLabels::default(),
+            critical_values: vec!["critical".into()],
+        };
+        let err = fetch(&cfg).unwrap_err();
+        assert_eq!(err, FetchError::Failed("HTTP 302".into()));
+        redir_thread.join().unwrap();
+
+        // 2. Valid 200 with custom labels.
+        let ok_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ok_addr = ok_listener.local_addr().unwrap();
+        let ok_thread = thread::spawn(move || {
+            let (mut stream, _) = ok_listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let body = r#"[{"labels":{"alertname":"DiskHot","app":"db","sev":"page","fam":"availability"},"annotations":{"summary":"hot"}}]"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        });
+        let cfg_ok = AlertsConfig {
+            grafana_url: format!("http://{ok_addr}"),
+            grafana_host: Some("grafana.example".into()),
+            token_file: PathBuf::from(&token_path),
+            outage_families: vec!["availability".into()],
+            local_node: None,
+            node_prefix: None,
+            labels: AlertLabels {
+                service: "app".into(),
+                node: "host".into(),
+                alert_family: "fam".into(),
+                severity: "sev".into(),
+            },
+            critical_values: vec!["page".into()],
+        };
+        let got = fetch(&cfg_ok).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].service.as_deref(), Some("db"));
+        assert_eq!(got[0].severity, Severity::Critical);
+        ok_thread.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

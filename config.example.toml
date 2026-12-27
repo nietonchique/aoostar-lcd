@@ -1,23 +1,39 @@
 # AOOSTAR WTR MAX front-panel status display — example configuration.
 #
-# Copy to /etc/aoostar-lcd.toml and adjust. Every key is shown; sections and
-# keys marked optional can be omitted entirely.
+# Copy to /etc/aoostar-lcd.toml and adjust for your machine.
+# Out of the box this example runs cleanly without Docker, ZFS, NVIDIA, or
+# network access. Uncomment and configure only the integrations you use.
 
 [display]
 # USB-serial device of the front panel (AOOSTAR WTR MAX / GEM12+ PRO).
 device = "/dev/serial/by-id/usb-Synwit_USB_Virtual_COM-if00"
-# Panel UI language: any code with an i18n/<code>.toml table - the binary
-# embeds en and ru, community tables live in i18n/ of the source tree.
+# Panel UI language: "auto" (follow system locale) or a code matching
+# i18n/<code>.toml (en, ru, de, es, fr, ko, pl, tr, uk, zh).
 language = "en"
-# Optional directory with extra or overridden translation tables
-# (<dir>/<code>.toml); useful for tweaking wording without rebuilding.
+# Optional directory with extra or overridden translation tables (<dir>/<code>.toml).
 # i18n_dir = "/etc/aoostar-lcd/i18n"
-# Seconds each page stays on screen.
+# Base seconds each page stays on screen (Home defaults to 2x unless overridden).
 page_seconds = 10
+# Optional ordered list of rotating pages (slugs: home, problems, external,
+# ci, hdd, zfs, temps, load, space). Must include at least one permanent page
+# (home, temps, load, space). Omit for the built-in order.
+# pages = ["home", "problems", "external", "ci", "hdd", "zfs", "temps", "load", "space"]
+# Optional per-page duration overrides in seconds.
+# [display.durations]
+# home = 20
+# problems = 15
+# Target frame cadence in milliseconds (default: 1000).
+# frame_interval_ms = 1000
+# Force a full non-differential frame refresh at least every N seconds (default: 30).
+# full_refresh_secs = 30
+# Maximum reconnect backoff in seconds when the USB-serial device disappears (default: 30).
+# reconnect_max_secs = 30
+# Complete 59-byte data packets batched per serial write (1..=15360, default: 1).
+# batch_chunks = 1
 # Heartbeat file touched after every frame successfully sent to the LCD.
 # heartbeat = "/run/aoostar-lcd/heartbeat"
-# The status-bar clock is UTC by default; shift it to local time in minutes.
-# clock_utc_offset_minutes = 180
+# Status-bar clock offset from UTC in minutes (0 = UTC).
+# clock_utc_offset_minutes = 0
 
 [thresholds]
 # [warning, critical] boundaries; values at or above a boundary take its colour.
@@ -30,59 +46,152 @@ memory_used_percent = [85, 95]
 space_used_percent = [85, 95]
 # Above the warning value the HDD page joins the rotation.
 hdd_busy_percent = [10, 80]
-# Pipeline age in minutes before the CI chip changes colour.
+# Pipeline age in minutes before the CI indicator changes colour.
 ci_minutes = [720, 1440]
+
+[alarms]
+# Policy controlling which failures trigger the full-screen alarm takeover.
+# Disabled rules still remain visible on the Problems page.
+services = true
+missing_disk = true
+smart_failed = true
+pool_unhealthy = true
+pool_errors = true
+# Alarm blink style: "title" (dark background, blinking headline), "full"
+# (full-screen inversion), or "off" (static red headline).
+flash = "title"
+
+[sources]
+# Number of missed intervals before a failing source ages out (default: 3).
+# grace_intervals = 3
+# Maximum seconds `snapshot` / `check` waits for slow sources (default: 30).
+# snapshot_timeout_secs = 30
+# Maximum enabled `[[external]]` JSON files (default: 8).
+# max_external = 8
+
+# Optional integrations are disabled by default so the example works on any host.
+[sources.docker]
+enabled = false
+# interval_secs = 5
+# required = false
+
+[sources.gpu]
+enabled = false
+# interval_secs = 5
+# Index, UUID, or PCI bus ID passed to `nvidia-smi --id=...`. Omit for first GPU.
+# device = "0"
+
+# [sources.systemd]
+# enabled = true
+# interval_secs = 5
+
+# [sources.hwmon]
+# enabled = true
+# interval_secs = 1
+# Explicit chip/label selectors override auto-detection; empty list disables category.
+# cpu_chips = ["k10temp", "coretemp"]
+# cpu_labels = ["Tctl", "Package id 0"]
+# ram_chips = ["spd5118"]
+# fan_chips = ["nct6798"]
+
+# [sources.volumes]
+# interval_secs = 1
+
+# [sources.cgroups]
+# interval_secs = 2
+
+# [sources.pools]
+# interval_secs = 30
+
+# [sources.datasets]
+# interval_secs = 1
+
+# [sources.smart]
+# interval_secs = 60
+
+# [sources.alerts]
+# interval_secs = 15
+
+# [sources.queue]
+# interval_secs = 30
 
 # Physical disks to watch, in configuration order. by-id is the only accepted
 # identity; labels are 1-4 characters.
-#[[disk]]
-#label = "NV1"
-#kind = "nvme"
-#by_id = "/dev/disk/by-id/nvme-YOUR_NVME_DRIVE"
+# [[disk]]
+# label = "NV1"
+# kind = "nvme"
+# by_id = "/dev/disk/by-id/nvme-YOUR_NVME_DRIVE"
 #
-#[[disk]]
-#label = "H1"
-#kind = "hdd"
-#by_id = "/dev/disk/by-id/ata-YOUR_HDD"
+# [[disk]]
+# label = "H1"
+# kind = "hdd"
+# by_id = "/dev/disk/by-id/ata-YOUR_HDD"
 
 # Filesystems whose free space is shown on the Space page.
-#[[volume]]
-#label = "ROOT"
-#path = "/"
+# [[volume]]
+# label = "ROOT"
+# path = "/"
 
 # ZFS pools to watch; the first one is primary (its dataset names are shown
 # without the pool prefix).
-#[zfs]
-#pools = ["tank"]
+# [zfs]
+# pools = ["tank"]
 
 [services]
 # Boot window: after a fresh boot the STARTUP page replaces the rotation until
 # every watched service is active or this many seconds have passed.
 startup_window_secs = 600
-# Every loaded instance of these template units must be active (systemd
-# template units, e.g. Docker Compose stack instances).
-templates = ["homelab-compose@"]
-# Individual units that must be active.
-units = [
-  "docker.service",
-]
-# `<dir>/<name>` or `<dir>/ALL` marks a stopped unit as intentional
-# (maintenance) instead of an outage.
+# Template discovery scope: "enabled" (active or enabled instances) or "loaded".
+template_scope = "enabled"
+# Implicit failed-units collection: "all" or "off".
+failed_units = "all"
+# Template prefixes ending with '@' (e.g. ["my-compose@"]).
+templates = []
+# Required individual units (always monitored when systemd source is enabled).
+units = []
+# `<dir>/<name>` or `<dir>/ALL` marks a stopped local unit as intentional maintenance.
 # maintenance_dir = "/run/homelab/maintenance"
-# Docker Engine socket; used for container health and Woodpecker CI steps.
+# Docker Engine socket; used when `[sources.docker] enabled = true`.
 # docker_socket = "/run/docker.sock"
 
-# Grafana alert API (optional): firing alerts join the problem list, and the
-# alert families listed under outage_families escalate to a full-screen alarm.
-#[alerts]
-#grafana_url = "http://grafana.example:3000"
-## Host header Grafana expects when it is reached by IP.
-#grafana_host = "grafana.example"
-## Root-only file with a Viewer service-account token.
-#token_file = "/etc/aoostar-lcd/grafana.token"
-#local_node = "my-server"
-#outage_families = ["availability"]
+# Grafana alert API (optional): firing alerts join the Problems page, and
+# `outage_families` escalate to critical outages when severity matches `critical_values`.
+# [alerts]
+# grafana_url = "https://grafana.example"
+# # Optional Host header when reaching Grafana by IP.
+# grafana_host = "grafana.example"
+# # Root-only file containing a Viewer service-account token.
+# token_file = "/etc/aoostar-lcd/grafana.token"
+# local_node = "my-server"
+# # Optional prefix stripped from foreign node names before display.
+# # node_prefix = "host-"
+# outage_families = ["availability"]
+# critical_values = ["critical"]
+# [alerts.labels]
+# service = "service"
+# node = "node"
+# alert_family = "alert_family"
+# severity = "severity"
 
-# Prometheus (optional): Woodpecker CI queue length for the CI page.
-#[ci]
-#prometheus_url = "http://prometheus.example:9090"
+# CI integration (optional): Docker CI classifiers and Prometheus queue queries.
+# [ci]
+# providers = ["woodpecker"]
+# prometheus_url = "http://prometheus.example:9090"
+# queue_query = "sum(ci_queued_tasks)"
+# oldest_query = "max(ci_oldest_queued_task_age_seconds)"
+# [ci.woodpecker]
+# id_label = "wp_uuid"
+# step_label = "wp_step"
+# [ci.gitea]
+# name_pattern = "^GITEA-ACTIONS-TASK-(?P<task>[0-9]+)-WORKFLOW-(?P<workflow>.+?)-JOB-(?P<job>.+)-[[:xdigit:]]+$"
+
+# Optional user-defined local JSON metric/alert files (schema v1).
+# Replace the target file atomically from your own producer script; example JSON:
+# {"version":1,"timestamp":1798371213,"metrics":[{"label":"UPS","value":"81 %"}],"alerts":[{"subject":"Battery","severity":"warning","detail":"On battery","class":"alert"}]}
+# [[external]]
+# id = "ups"
+# path = "/run/aoostar-lcd/ups.json"
+# interval_secs = 10
+# max_age_secs = 60
+# enabled = true
+# allow_outage = false

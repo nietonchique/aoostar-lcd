@@ -4,6 +4,7 @@
 use image::RgbImage;
 
 use crate::collect::systemd::Target;
+use crate::config::AlarmFlash;
 use crate::render::canvas::{Align, Area, Canvas, Style, Weight, fit};
 use crate::render::i18n::I18n;
 use crate::render::theme::{
@@ -16,44 +17,61 @@ use super::{
     GAP, HEIGHT, MARGIN, PAD, Tile, View, WIDTH, cap_center_baseline, card, center_baseline,
 };
 
-/// Full-screen blinking alarm: one big headline and every broken thing.
+/// Full-screen alarm takeover: one big headline and every broken thing.
 pub(super) fn alarm(view: &View<'_>) -> Canvas {
-    let items = crate::render::alarms(view.snapshot, view.strings);
-    let (background, foreground) = if view.flash {
-        (ALARM_RED, TEXT)
-    } else {
-        (BACKGROUND, RED)
+    let items = crate::render::alarms(view.snapshot, view.strings, view.config);
+    let (background, title_color, list_color) = match view.config.alarms.flash {
+        AlarmFlash::Full => {
+            if view.flash {
+                (ALARM_RED, TEXT, TEXT)
+            } else {
+                (BACKGROUND, RED, RED)
+            }
+        }
+        AlarmFlash::Title => {
+            if view.flash {
+                (BACKGROUND, TEXT, TEXT)
+            } else {
+                (BACKGROUND, RED, TEXT)
+            }
+        }
+        AlarmFlash::Off => (BACKGROUND, RED, TEXT),
     };
     let mut canvas = Canvas::new(WIDTH as u32, HEIGHT as u32, background);
-    let title = Style::new(112.0, Weight::Bold, foreground);
-    let what = Style::new(100.0, Weight::Bold, foreground);
-    let why = Style::new(72.0, Weight::Bold, foreground);
-    // Headline plus the item block form one group; center it vertically so a
-    // single broken thing does not hug the top edge.
     let gap_title = 24.0;
     let gap_item = 24.0;
-    let block = Canvas::cap_height(title)
-        + gap_title
-        + Canvas::cap_height(what)
-        + gap_item
-        + Canvas::cap_height(why);
-    let top = (HEIGHT - block) / 2.0;
-    let title_baseline = top + Canvas::cap_height(title);
-    canvas.text(
-        WIDTH / 2.0,
-        title_baseline,
-        Align::Center,
-        title,
-        view.strings.t("alarm.title"),
-    );
-
-    let area_height = HEIGHT - MARGIN - top;
     let inner = WIDTH - 2.0 * PAD;
+
     match items.as_slice() {
-        [] => {}
+        [] => {
+            let title = Style::new(112.0, Weight::Bold, title_color);
+            canvas.text(
+                WIDTH / 2.0,
+                cap_center_baseline(0.0, HEIGHT, title),
+                Align::Center,
+                title,
+                view.strings.t("alarm.title"),
+            );
+        }
         [only] => {
-            let what_baseline =
-                top + Canvas::cap_height(title) + gap_title + Canvas::cap_height(what);
+            let title = Style::new(112.0, Weight::Bold, title_color);
+            let what = Style::new(100.0, Weight::Bold, list_color);
+            let why = Style::new(72.0, Weight::Bold, list_color);
+            let block = Canvas::cap_height(title)
+                + gap_title
+                + Canvas::cap_height(what)
+                + gap_item
+                + Canvas::cap_height(why);
+            let top = (HEIGHT - block) / 2.0;
+            let title_baseline = top + Canvas::cap_height(title);
+            canvas.text(
+                WIDTH / 2.0,
+                title_baseline,
+                Align::Center,
+                title,
+                view.strings.t("alarm.title"),
+            );
+            let what_baseline = title_baseline + gap_title + Canvas::cap_height(what);
             canvas.text_fit(
                 WIDTH / 2.0,
                 what_baseline,
@@ -72,6 +90,18 @@ pub(super) fn alarm(view: &View<'_>) -> Canvas {
             );
         }
         many => {
+            let title = Style::new(92.0, Weight::Bold, title_color);
+            let title_baseline = MARGIN + 8.0 + Canvas::cap_height(title);
+            canvas.text(
+                WIDTH / 2.0,
+                title_baseline,
+                Align::Center,
+                title,
+                view.strings.t("alarm.title"),
+            );
+
+            let grid_top = title_baseline + gap_title;
+            let area_height = (HEIGHT - MARGIN - grid_top).max(40.0);
             let columns = if many.len() <= 3 {
                 1
             } else if many.len() <= 8 {
@@ -93,13 +123,12 @@ pub(super) fn alarm(view: &View<'_>) -> Canvas {
             let row_count = lines.len().div_ceil(columns);
             let cell_height = area_height / row_count as f32;
             let cell_width = (WIDTH - 2.0 * PAD) / columns as f32;
-            // One common size: the largest at which every line fits its cell.
-            let start = (cell_height * 0.72).clamp(MIN_SIZE, 72.0);
+            let start = (cell_height * 0.68).clamp(MIN_SIZE, 64.0);
             let size = lines
                 .iter()
                 .map(|line| {
                     fit(
-                        Style::new(start, Weight::Bold, foreground),
+                        Style::new(start, Weight::Bold, list_color),
                         MIN_SIZE,
                         cell_width - 16.0,
                         line,
@@ -108,13 +137,13 @@ pub(super) fn alarm(view: &View<'_>) -> Canvas {
                     .size
                 })
                 .fold(start, f32::min);
-            let style = Style::new(size, Weight::Bold, foreground);
+            let style = Style::new(size, Weight::Bold, list_color);
             for (index, line) in lines.iter().enumerate() {
                 let column = index / row_count;
                 let row = index % row_count;
                 let x = PAD + column as f32 * cell_width;
                 let baseline =
-                    cap_center_baseline(top + row as f32 * cell_height, cell_height, style);
+                    cap_center_baseline(grid_top + row as f32 * cell_height, cell_height, style);
                 canvas.text_fit(x, baseline, Align::Left, style, cell_width - 16.0, line);
             }
         }

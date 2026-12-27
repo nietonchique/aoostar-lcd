@@ -12,7 +12,7 @@ repository = "https://github.com/zehnm/aoostar-rs"
 [dependencies]
 anyhow = "1.0.98"
 bytes = "1.10.1"
-image = "0.25.6"
+image = { version = "0.25.6", default-features = false }
 log = "0.4.27"
 serialport = "4.7.3"
 

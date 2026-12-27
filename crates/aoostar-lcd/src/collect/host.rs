@@ -1,8 +1,9 @@
 //! Whole-host fast sources: /proc/stat, /proc/loadavg, /proc/meminfo, hwmon.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use crate::config::HwmonConfig;
 use crate::model::Fan;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +94,7 @@ pub fn parse_meminfo(text: &str) -> MemInfo {
     info
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Hwmon {
     pub cpu_temp_c: Option<f32>,
     pub ram_temp_c: Option<f32>,
@@ -101,55 +102,175 @@ pub struct Hwmon {
 }
 
 /// CPU, DIMM and fan sensors from `/sys/class/hwmon`.
-pub fn read_hwmon(root: &Path) -> Hwmon {
+///
+/// Explicit chip/label lists in `config` replace auto-detection; an empty list
+/// disables that sensor category. A broken sensor never drops the rest.
+pub fn read_hwmon(root: &Path, config: &HwmonConfig) -> Hwmon {
     let mut result = Hwmon::default();
     let Ok(entries) = fs::read_dir(root) else {
         return result;
     };
-    let mut dirs: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+    let mut chips: Vec<(String, PathBuf)> = Vec::new();
+    let mut dirs: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     dirs.sort();
     for dir in dirs {
-        let Ok(name) = fs::read_to_string(dir.join("name")) else {
-            continue;
-        };
-        match name.trim() {
-            "k10temp" => {
-                result.cpu_temp_c = read_cpu_tctl(&dir).or(result.cpu_temp_c);
+        if let Ok(name) = fs::read_to_string(dir.join("name")) {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() {
+                chips.push((trimmed.to_owned(), dir));
             }
-            "spd5118" => {
-                if let Some(temp) = read_temp(&dir.join("temp1_input")) {
-                    result.ram_temp_c = Some(result.ram_temp_c.map_or(temp, |old| old.max(temp)));
-                }
-            }
-            chip if is_super_io(chip) => {
-                for index in 1..=8u8 {
-                    let rpm = fs::read_to_string(dir.join(format!("fan{index}_input")))
-                        .ok()
-                        .and_then(|text| text.trim().parse::<u32>().ok())
-                        .unwrap_or(0);
-                    if rpm > 0 {
-                        result.fans.push(Fan {
-                            label: fan_label(index),
-                            rpm,
-                        });
-                    }
-                }
-            }
-            _ => {}
         }
     }
+
+    result.cpu_temp_c = read_cpu_temp(&chips, config);
+    result.ram_temp_c = read_ram_temp(&chips, config);
+    result.fans = read_fans(&chips, config);
     result
 }
 
-/// `Tctl` is the control temperature k10temp exposes as `temp1`.
-fn read_cpu_tctl(dir: &Path) -> Option<f32> {
-    for index in 1..=4u8 {
-        let label = fs::read_to_string(dir.join(format!("temp{index}_label"))).ok();
-        if label.is_some_and(|label| label.trim() == "Tctl") {
-            return read_temp(&dir.join(format!("temp{index}_input")));
+fn read_cpu_temp(chips: &[(String, PathBuf)], config: &HwmonConfig) -> Option<f32> {
+    if let Some(chip_names) = &config.cpu_chips {
+        if chip_names.is_empty() {
+            return None;
+        }
+        for wanted in chip_names {
+            for (name, dir) in chips {
+                if name != wanted {
+                    continue;
+                }
+                if let Some(temp) = read_cpu_from_dir(dir, config.cpu_labels.as_deref()) {
+                    return Some(temp);
+                }
+            }
+        }
+        return None;
+    }
+
+    // Auto-detection: k10temp (Tctl) or coretemp (Package id 0).
+    let default_chips: &[(&str, &[&str])] =
+        &[("k10temp", &["Tctl"]), ("coretemp", &["Package id 0"])];
+    for &(chip_name, default_labels) in default_chips {
+        for (name, dir) in chips {
+            if name != chip_name {
+                continue;
+            }
+            let temp = match &config.cpu_labels {
+                Some(labels) => read_cpu_from_dir(dir, Some(labels.as_slice())),
+                None => read_cpu_from_dir_slices(dir, Some(default_labels)),
+            };
+            if temp.is_some() {
+                return temp;
+            }
         }
     }
-    read_temp(&dir.join("temp1_input"))
+    None
+}
+
+fn read_cpu_from_dir(dir: &Path, preferred_labels: Option<&[String]>) -> Option<f32> {
+    match preferred_labels {
+        Some(labels) => {
+            if labels.is_empty() {
+                return None;
+            }
+            let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+            read_cpu_from_dir_slices(dir, Some(&refs))
+        }
+        None => read_cpu_from_dir_slices(dir, None),
+    }
+}
+
+fn read_cpu_from_dir_slices(dir: &Path, preferred_labels: Option<&[&str]>) -> Option<f32> {
+    let inputs = numbered_inputs(dir, "temp");
+    if let Some(labels) = preferred_labels {
+        for wanted in labels {
+            for &(index, ref input_path) in &inputs {
+                let label_path = dir.join(format!("temp{index}_label"));
+                if let Ok(label) = fs::read_to_string(&label_path)
+                    && label.trim() == *wanted
+                    && let Some(temp) = read_temp(input_path)
+                {
+                    return Some(temp);
+                }
+            }
+        }
+        return None;
+    }
+    for (_, input_path) in inputs {
+        if let Some(temp) = read_temp(&input_path) {
+            return Some(temp);
+        }
+    }
+    None
+}
+
+fn read_ram_temp(chips: &[(String, PathBuf)], config: &HwmonConfig) -> Option<f32> {
+    let mut hottest: Option<f32> = None;
+    let matches_chip = |name: &str| match &config.ram_chips {
+        Some(list) => list.iter().any(|wanted| wanted == name),
+        None => name == "spd5118",
+    };
+    if config.ram_chips.as_ref().is_some_and(Vec::is_empty) {
+        return None;
+    }
+    for (name, dir) in chips {
+        if !matches_chip(name) {
+            continue;
+        }
+        for (_, input_path) in numbered_inputs(dir, "temp") {
+            if let Some(temp) = read_temp(&input_path) {
+                hottest = Some(hottest.map_or(temp, |old| old.max(temp)));
+            }
+        }
+    }
+    hottest
+}
+
+fn read_fans(chips: &[(String, PathBuf)], config: &HwmonConfig) -> Vec<Fan> {
+    if config.fan_chips.as_ref().is_some_and(Vec::is_empty) {
+        return Vec::new();
+    }
+    let matches_chip = |name: &str| match &config.fan_chips {
+        Some(list) => list.iter().any(|wanted| wanted == name),
+        None => is_super_io(name),
+    };
+    let mut fans = Vec::new();
+    for (name, dir) in chips {
+        if !matches_chip(name) {
+            continue;
+        }
+        for (index, input_path) in numbered_inputs(dir, "fan") {
+            let rpm = fs::read_to_string(&input_path)
+                .ok()
+                .and_then(|text| text.trim().parse::<u32>().ok())
+                .unwrap_or(0);
+            if rpm > 0 {
+                fans.push(Fan {
+                    label: fan_label(index),
+                    rpm,
+                });
+            }
+        }
+    }
+    fans
+}
+
+/// Discovers `<prefix><N>_input` files in `dir`, sorted numerically by `N`.
+fn numbered_inputs(dir: &Path, prefix: &str) -> Vec<(u32, PathBuf)> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(u32, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let text = name.to_str()?;
+            let rest = text.strip_prefix(prefix)?.strip_suffix("_input")?;
+            let index: u32 = rest.parse().ok()?;
+            Some((index, entry.path()))
+        })
+        .collect();
+    found.sort_by_key(|&(index, _)| index);
+    found
 }
 
 fn is_super_io(chip: &str) -> bool {
@@ -160,7 +281,7 @@ fn is_super_io(chip: &str) -> bool {
     digits_after("it") || chip.starts_with("nct")
 }
 
-pub fn fan_label(index: u8) -> String {
+pub fn fan_label(index: u32) -> String {
     format!("F{index}")
 }
 
@@ -173,6 +294,7 @@ pub fn read_temp(path: &Path) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     const STAT: &str = "cpu  4705 150 3034 362409 140 10 25 5 0 0\n\
 cpu0 1393 75 1019 90601 42 5 12 2 0 0\n\
@@ -239,5 +361,75 @@ HugePages_Total:       0\n";
         assert!(is_super_io("nct6798"));
         assert!(!is_super_io("nvme"));
         assert!(!is_super_io("item"));
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("aoostar-lcd-hwmon-{tag}-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn hwmon_auto_and_custom_selectors() {
+        let root = temp_dir("selectors");
+        let cpu = root.join("hwmon0");
+        let ram1 = root.join("hwmon1");
+        let ram2 = root.join("hwmon2");
+        let fan = root.join("hwmon3");
+        for d in [&cpu, &ram1, &ram2, &fan] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(cpu.join("name"), "coretemp\n").unwrap();
+        fs::write(cpu.join("temp1_label"), "Package id 0\n").unwrap();
+        fs::write(cpu.join("temp1_input"), "62000\n").unwrap();
+        fs::write(cpu.join("temp2_label"), "Core 0\n").unwrap();
+        fs::write(cpu.join("temp2_input"), "55000\n").unwrap();
+
+        fs::write(ram1.join("name"), "spd5118\n").unwrap();
+        fs::write(ram1.join("temp1_input"), "41000\n").unwrap();
+        fs::write(ram2.join("name"), "spd5118\n").unwrap();
+        fs::write(ram2.join("temp1_input"), "46500\n").unwrap();
+
+        fs::write(fan.join("name"), "nct6798\n").unwrap();
+        fs::write(fan.join("fan10_input"), "1100\n").unwrap();
+        fs::write(fan.join("fan2_input"), "900\n").unwrap();
+        fs::write(fan.join("fan3_input"), "bad\n").unwrap();
+
+        let auto = read_hwmon(&root, &HwmonConfig::default());
+        assert_eq!(auto.cpu_temp_c, Some(62.0));
+        assert_eq!(auto.ram_temp_c, Some(46.5));
+        assert_eq!(auto.fans.len(), 2);
+        assert_eq!(auto.fans[0].label, "F2");
+        assert_eq!(auto.fans[1].label, "F10");
+
+        let custom = read_hwmon(
+            &root,
+            &HwmonConfig {
+                cpu_chips: Some(vec!["coretemp".into()]),
+                cpu_labels: Some(vec!["Missing".into(), "Core 0".into()]),
+                ram_chips: Some(vec![]),
+                fan_chips: Some(vec![]),
+                ..HwmonConfig::default()
+            },
+        );
+        assert_eq!(custom.cpu_temp_c, Some(55.0));
+        assert_eq!(custom.ram_temp_c, None);
+        assert_eq!(custom.fans, Vec::new());
+
+        let unmatched = read_hwmon(
+            &root,
+            &HwmonConfig {
+                cpu_chips: Some(vec!["coretemp".into()]),
+                cpu_labels: Some(vec!["NoSuchLabel".into()]),
+                ..HwmonConfig::default()
+            },
+        );
+        assert_eq!(unmatched.cpu_temp_c, None);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

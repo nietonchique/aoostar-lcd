@@ -10,7 +10,9 @@ use image::{RgbImage, RgbaImage};
 mod aoo_screen;
 mod fake_serialport;
 
-pub use aoo_screen::{AooScreen, AooScreenBuilder, DISPLAY_SIZE};
+pub use aoo_screen::{
+    AooScreen, AooScreenBuilder, DISPLAY_SIZE, FRAME_RGB565_BYTES, MAX_BATCH_CHUNKS,
+};
 pub use fake_serialport::FakeSerialPort;
 
 /// Trait definition to get a RGB 565 representation from a source image.
@@ -25,7 +27,7 @@ pub trait ToRgb565 {
 }
 
 #[inline]
-const fn rgb888_to_rgb565(r: u8, g: u8, b: u8) -> u16 {
+pub(crate) const fn rgb888_to_rgb565(r: u8, g: u8, b: u8) -> u16 {
     ((r & 0xF8) as u16) << 8 | ((g & 0xFC) as u16) << 3 | ((b as u16) >> 3)
 }
 

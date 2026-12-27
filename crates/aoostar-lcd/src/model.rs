@@ -29,6 +29,18 @@ pub struct Snapshot {
     /// while the source has not answered yet.
     pub services: Vec<ServiceStatus>,
     pub health: Health,
+    /// User-supplied metrics from `[[external]]` JSON files, in TOML and array order.
+    #[serde(default)]
+    pub external: Vec<ExternalMetric>,
+}
+
+/// One metric row imported from an `[[external]]` JSON file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExternalMetric {
+    pub source: String,
+    pub label: String,
+    pub value: String,
 }
 
 /// One watched service and whether systemd currently reports it active.
@@ -71,7 +83,7 @@ pub struct Gpu {
     pub mem_total_mib: Option<u64>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Fan {
     pub label: String,
@@ -211,13 +223,16 @@ pub struct Ci {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Pipeline {
-    /// `owner/name`.
+    /// CI provider identifier (`woodpecker`, `gitea`, ...).
+    #[serde(default)]
+    pub provider: String,
+    /// `owner/name` or workflow name.
     pub repo: String,
     pub number: u64,
     pub branch: String,
     /// Currently running step names.
     pub steps: Vec<String>,
-    /// Unix seconds when the pipeline started.
+    /// Unix seconds when the pipeline started (0 = unknown).
     pub started_at: i64,
 }
 
@@ -241,7 +256,7 @@ pub enum ProblemClass {
     Alert,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Problem {
     pub class: ProblemClass,
@@ -254,6 +269,9 @@ pub struct Problem {
     pub since: Option<i64>,
     /// Number of merged underlying alerts/checks (>= 1).
     pub count: u32,
+    /// True for hardware-originated problems (missing disk, SMART failure, pool health/errors).
+    #[serde(default)]
+    pub hardware: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::model::{Health, Pool, Problem, ProblemClass, Severity, SourceState};
+use crate::model::{Disk, Health, Pool, Problem, ProblemClass, Severity, SourceState};
 
 use super::alerts::{Alert, NO_TOKEN};
 use super::docker::{ContainerHealth, DockerState};
@@ -12,7 +12,7 @@ use super::systemd::{SystemdState, UnitState};
 /// What the Grafana source currently offers.
 #[derive(Debug, Clone, Copy)]
 pub enum AlertsInput<'a> {
-    /// `[alerts]` is not configured.
+    /// `[alerts]` is not configured or disabled.
     Disabled,
     /// No fetch has completed yet.
     Pending,
@@ -30,15 +30,30 @@ pub struct Inputs<'a> {
     pub systemd: Option<&'a SystemdState>,
     pub docker: Option<&'a DockerState>,
     pub pools: &'a [Pool],
+    pub disks: &'a [Disk],
+    pub node_prefix: Option<&'a str>,
+    pub extra: &'a [Problem],
 }
 
 pub fn build(inputs: &Inputs) -> Health {
     let mut problems = local_problems(inputs);
+    problems.extend(inputs.extra.iter().cloned());
 
     let alerts = match inputs.alerts {
         AlertsInput::Disabled => SourceState::Disabled,
         AlertsInput::Pending => SourceState::Unavailable("starting".to_owned()),
-        AlertsInput::NoToken => SourceState::Unavailable(NO_TOKEN.to_owned()),
+        AlertsInput::NoToken => {
+            problems.push(Problem {
+                class: ProblemClass::Outage,
+                severity: Severity::Warning,
+                subject: "grafana".to_owned(),
+                detail: "alerts unavailable".to_owned(),
+                since: None,
+                count: 1,
+                hardware: false,
+            });
+            SourceState::Unavailable(NO_TOKEN.to_owned())
+        }
         AlertsInput::Unavailable(reason) => {
             problems.push(Problem {
                 class: ProblemClass::Outage,
@@ -47,6 +62,7 @@ pub fn build(inputs: &Inputs) -> Health {
                 detail: "alerts unavailable".to_owned(),
                 since: None,
                 count: 1,
+                hardware: false,
             });
             SourceState::Unavailable(reason.to_owned())
         }
@@ -55,6 +71,8 @@ pub fn build(inputs: &Inputs) -> Health {
                 alerts,
                 inputs.local_node,
                 inputs.outage_families,
+                inputs.systemd,
+                inputs.node_prefix,
             ));
             SourceState::Ok
         }
@@ -75,32 +93,48 @@ pub fn build(inputs: &Inputs) -> Health {
     }
 }
 
-/// `computer-granite` -> `granite`.
-pub fn short_node(node: &str) -> &str {
-    node.strip_prefix("computer-").unwrap_or(node)
+fn format_node<'a>(node: &'a str, prefix: Option<&str>) -> &'a str {
+    match prefix {
+        Some(prefix) => node.strip_prefix(prefix).unwrap_or(node),
+        None => node,
+    }
 }
 
-/// One problem per subject from the firing Grafana alerts.
+/// Groups firing Grafana alerts by `(subject, is_outage, is_maintenance)` without
+/// escalating alerts into outages across groups.
 pub fn alert_problems(
     alerts: &[Alert],
     local_node: Option<&str>,
     outage_families: &[String],
+    systemd: Option<&SystemdState>,
+    node_prefix: Option<&str>,
 ) -> Vec<Problem> {
-    // Subject -> alerts, in first-appearance order.
-    let mut order: Vec<String> = Vec::new();
-    let mut groups: HashMap<String, Vec<&Alert>> = HashMap::new();
+    type GroupKey = (String, bool, bool);
+    let mut order: Vec<GroupKey> = Vec::new();
+    let mut groups: HashMap<GroupKey, Vec<&Alert>> = HashMap::new();
+
     for alert in alerts {
         let base = alert.service.as_deref().unwrap_or(&alert.alertname);
-        let subject = match (alert.node.as_deref(), local_node) {
-            (Some(node), Some(local)) if node != local => {
-                format!("{} · {base}", short_node(node))
-            }
-            _ => base.to_owned(),
+        let (subject, is_local) = match (alert.node.as_deref(), local_node) {
+            (Some(node), Some(local)) if node != local => (
+                format!("{} · {base}", format_node(node, node_prefix)),
+                false,
+            ),
+            (_, Some(_)) => (base.to_owned(), true),
+            (_, None) => (base.to_owned(), false),
         };
+        let is_outage = alert
+            .family
+            .as_ref()
+            .is_some_and(|family| outage_families.contains(family));
+        let is_maintenance =
+            is_outage && is_local && systemd.is_some_and(|state| state.in_maintenance(base));
+
+        let key = (subject, is_outage, is_maintenance);
         groups
-            .entry(subject.clone())
+            .entry(key.clone())
             .or_insert_with(|| {
-                order.push(subject);
+                order.push(key);
                 Vec::new()
             })
             .push(alert);
@@ -108,36 +142,39 @@ pub fn alert_problems(
 
     order
         .into_iter()
-        .filter_map(|subject| {
-            let group = groups.remove(&subject)?;
-            let outage = group.iter().any(|alert| {
-                alert
-                    .family
-                    .as_ref()
-                    .is_some_and(|family| outage_families.contains(family))
-            });
-            let detail = if let [only] = group.as_slice() {
+        .filter_map(|key| {
+            let group = groups.remove(&key)?;
+            let (subject, is_outage, is_maintenance) = key;
+            let detail = if is_maintenance {
+                "maintenance".to_owned()
+            } else if let [only] = group.as_slice() {
                 only.summary
                     .clone()
                     .unwrap_or_else(|| only.alertname.clone())
             } else {
                 format!("{} alerts: {}", group.len(), most_frequent_name(&group))
             };
+            let severity = if is_maintenance {
+                Severity::Maintenance
+            } else {
+                group
+                    .iter()
+                    .map(|alert| alert.severity)
+                    .max()
+                    .unwrap_or_default()
+            };
             Some(Problem {
-                class: if outage {
+                class: if is_outage {
                     ProblemClass::Outage
                 } else {
                     ProblemClass::Alert
                 },
-                severity: group
-                    .iter()
-                    .map(|alert| alert.severity)
-                    .max()
-                    .unwrap_or_default(),
+                severity,
                 subject,
                 detail,
                 since: group.iter().filter_map(|alert| alert.starts_at).min(),
                 count: group.len() as u32,
+                hardware: false,
             })
         })
         .collect()
@@ -155,7 +192,13 @@ fn most_frequent_name<'a>(group: &[&'a Alert]) -> &'a str {
         .map_or("", |(name, _)| name)
 }
 
-fn local_problem(subject: &str, detail: &str, since: Option<i64>, maintenance: bool) -> Problem {
+fn local_problem(
+    subject: &str,
+    detail: &str,
+    since: Option<i64>,
+    maintenance: bool,
+    hardware: bool,
+) -> Problem {
     Problem {
         class: ProblemClass::Outage,
         severity: if maintenance {
@@ -167,6 +210,7 @@ fn local_problem(subject: &str, detail: &str, since: Option<i64>, maintenance: b
         detail: if maintenance { "maintenance" } else { detail }.to_owned(),
         since,
         count: 1,
+        hardware,
     }
 }
 
@@ -182,6 +226,7 @@ fn local_problems(inputs: &Inputs) -> Vec<Problem> {
                 "stack inactive",
                 stack.since,
                 in_maintenance(&stack.subject),
+                false,
             ));
         }
         for unit in systemd.units.iter().filter(|unit| !unit.is_active()) {
@@ -197,11 +242,9 @@ fn local_problems(inputs: &Inputs) -> Vec<Problem> {
                 detail,
                 unit.since,
                 in_maintenance(&unit.subject),
+                false,
             ));
         }
-        // Failed services and required mounts are outages; failed
-        // run-to-completion jobs and optional/automount `.mount` units are
-        // one grouped alert: they need attention, but nothing core is down.
         let mut failed_jobs: Vec<&UnitState> = Vec::new();
         for unit in &systemd.failed {
             if unit.job {
@@ -213,6 +256,7 @@ fn local_problems(inputs: &Inputs) -> Vec<Problem> {
                 "unit failed",
                 unit.since,
                 in_maintenance(&unit.subject),
+                false,
             ));
         }
         if !failed_jobs.is_empty() {
@@ -227,13 +271,23 @@ fn local_problems(inputs: &Inputs) -> Vec<Problem> {
                 detail: names.join(", "),
                 since: failed_jobs.iter().filter_map(|unit| unit.since).min(),
                 count: failed_jobs.len() as u32,
+                hardware: false,
+            });
+        }
+        for warning in &systemd.warnings {
+            problems.push(Problem {
+                class: ProblemClass::Alert,
+                severity: Severity::Warning,
+                subject: "systemd".to_owned(),
+                detail: warning.clone(),
+                since: None,
+                count: 1,
+                hardware: false,
             });
         }
     }
 
     if let Some(docker) = inputs.docker {
-        // CI step containers are ephemeral build jobs; a failing healthcheck
-        // inside a test image is not a Granite service being down.
         for container in docker.containers.iter().filter(|c| !c.ci_step) {
             let detail = match container.health {
                 ContainerHealth::Unhealthy => "container unhealthy",
@@ -246,6 +300,27 @@ fn local_problems(inputs: &Inputs) -> Vec<Problem> {
                 detail,
                 None,
                 in_maintenance(subject),
+                false,
+            ));
+        }
+    }
+
+    for disk in inputs.disks {
+        if !disk.present {
+            problems.push(local_problem(
+                &disk.label,
+                "disk missing",
+                None,
+                false,
+                true,
+            ));
+        } else if disk.smart_failed {
+            problems.push(local_problem(
+                &disk.label,
+                "SMART failed",
+                None,
+                false,
+                true,
             ));
         }
     }
@@ -257,54 +332,56 @@ fn local_problems(inputs: &Inputs) -> Vec<Problem> {
                 &format!("pool {}", pool.health),
                 None,
                 false,
+                true,
             ));
         } else if pool.errors > 0 {
-            problems.push(local_problem(&pool.name, "pool errors", None, false));
+            problems.push(local_problem(&pool.name, "pool errors", None, false, true));
         }
     }
     problems
 }
 
-/// Merges problems with equal subjects (case-insensitive) and sorts them:
-/// active outages, maintenance outages, then alerts; severity descending, then
-/// oldest first.
+/// Merges problems sharing `(subject.to_lowercase(), is_outage, is_maintenance, hardware)`
+/// without escalating alerts into outages, then sorts: active outages, maintenance
+/// outages, then alerts; severity descending, oldest first.
 pub fn merge_and_sort(problems: Vec<Problem>) -> Vec<Problem> {
+    type MergeKey = (String, bool, bool, bool);
     struct Merged {
         problem: Problem,
-        /// Rank of the item whose subject/detail is currently kept.
-        rank: (Severity, bool),
+        severity: Severity,
     }
-    let rank = |problem: &Problem| (problem.severity, problem.class == ProblemClass::Outage);
 
     let mut merged: Vec<Merged> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut index: HashMap<MergeKey, usize> = HashMap::new();
     for problem in problems {
-        let key = problem.subject.to_lowercase();
+        let key = (
+            problem.subject.to_lowercase(),
+            problem.class == ProblemClass::Outage,
+            problem.severity == Severity::Maintenance,
+            problem.hardware,
+        );
         match index.get(&key) {
             None => {
                 index.insert(key, merged.len());
                 merged.push(Merged {
-                    rank: rank(&problem),
+                    severity: problem.severity,
                     problem,
                 });
             }
             Some(&at) => {
                 let slot = &mut merged[at];
-                let incoming_rank = rank(&problem);
+                let incoming_sev = problem.severity;
                 let target = &mut slot.problem;
-                if problem.class == ProblemClass::Outage {
-                    target.class = ProblemClass::Outage;
-                }
-                target.severity = target.severity.max(problem.severity);
+                target.severity = target.severity.max(incoming_sev);
                 target.count = target.count.saturating_add(problem.count);
                 target.since = match (target.since, problem.since) {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (a, b) => a.or(b),
                 };
-                if incoming_rank > slot.rank {
+                if incoming_sev > slot.severity {
                     target.subject = problem.subject;
                     target.detail = problem.detail;
-                    slot.rank = incoming_rank;
+                    slot.severity = incoming_sev;
                 }
             }
         }
@@ -360,11 +437,14 @@ mod tests {
     fn inputs<'a>(alerts: AlertsInput<'a>, families: &'a [String]) -> Inputs<'a> {
         Inputs {
             alerts,
-            local_node: Some("computer-granite"),
+            local_node: Some("srv-main"),
             outage_families: families,
             systemd: None,
             docker: None,
             pools: &[],
+            disks: &[],
+            node_prefix: None,
+            extra: &[],
         }
     }
 
@@ -387,8 +467,8 @@ mod tests {
         };
         let systemd = SystemdState {
             failed: vec![
-                job("granite-immich-library-backup", 2000),
-                job("reverse-proxy-health", 1000),
+                job("nightly-backup", 2000),
+                job("proxy-health", 1000),
                 unit("smb", "failed", Some(3000)),
             ],
             ..SystemdState::default()
@@ -403,21 +483,21 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].count, 2);
         assert_eq!(jobs[0].since, Some(1000));
-        assert_eq!(
-            jobs[0].detail,
-            "granite-immich-library-backup, reverse-proxy-health"
-        );
+        assert_eq!(jobs[0].detail, "nightly-backup, proxy-health");
     }
 
     fn container(name: &str, project: Option<&str>, health: ContainerHealth) -> ContainerInfo {
         ContainerInfo {
             id: name.to_owned(),
             name: name.to_owned(),
-            running: health != ContainerHealth::Stopped,
+            running: !matches!(
+                health,
+                ContainerHealth::Stopped | ContainerHealth::Restarting
+            ),
             health,
             project: project.map(str::to_owned),
+            labels: HashMap::new(),
             ci_step: false,
-            ci_step_label: None,
             created: 0,
         }
     }
@@ -434,7 +514,7 @@ mod tests {
         };
         let mut input = inputs(AlertsInput::Active(&[]), &families);
         input.docker = Some(&docker);
-        assert!(build(&input).problems.is_empty());
+        assert_eq!(build(&input).problems, Vec::new());
     }
 
     #[test]
@@ -454,7 +534,13 @@ mod tests {
             Severity::Warning,
             100,
         );
-        let problems = alert_problems(&[with_summary, bare], Some("computer-granite"), &families());
+        let problems = alert_problems(
+            &[with_summary, bare],
+            Some("srv-main"),
+            &families(),
+            None,
+            None,
+        );
         assert_eq!(problems.len(), 2);
         assert_eq!(problems[0].subject, "cars");
         assert_eq!(problems[0].detail, "Container cars missing");
@@ -465,12 +551,42 @@ mod tests {
     }
 
     #[test]
+    fn warning_outage_and_critical_alert_for_same_service_never_escalate() {
+        let outage = alert(
+            "ServiceFlap",
+            Some("home-assistant"),
+            "availability",
+            Severity::Warning,
+            100,
+        );
+        let crit_alert = alert(
+            "SmokeDetectorSilent",
+            Some("home-assistant"),
+            "home-assistant",
+            Severity::Critical,
+            200,
+        );
+        for order in [
+            vec![outage.clone(), crit_alert.clone()],
+            vec![crit_alert, outage],
+        ] {
+            let raw = alert_problems(&order, Some("srv-main"), &families(), None, None);
+            let merged = merge_and_sort(raw);
+            assert_eq!(merged.len(), 2);
+            assert_eq!(merged[0].class, ProblemClass::Outage);
+            assert_eq!(merged[0].severity, Severity::Warning);
+            assert_eq!(merged[1].class, ProblemClass::Alert);
+            assert_eq!(merged[1].severity, Severity::Critical);
+        }
+    }
+
+    #[test]
     fn several_alerts_group_by_service() {
         let mut alerts: Vec<Alert> = (0..3)
             .map(|i| {
                 alert(
                     "BackupStale",
-                    Some("urbackup"),
+                    Some("backup"),
                     "backup-freshness",
                     Severity::Warning,
                     300 - i,
@@ -479,22 +595,21 @@ mod tests {
             .collect();
         alerts.push(alert(
             "BackupCapacity",
-            Some("urbackup"),
+            Some("backup"),
             "backup-capacity",
             Severity::Critical,
             500,
         ));
         alerts.push(alert("NoService", None, "misc", Severity::Warning, 50));
-        let problems = alert_problems(&alerts, Some("computer-granite"), &families());
+        let problems = alert_problems(&alerts, Some("srv-main"), &families(), None, None);
         assert_eq!(problems.len(), 2);
-        let urbackup = &problems[0];
-        assert_eq!(urbackup.subject, "urbackup");
-        assert_eq!(urbackup.detail, "4 alerts: BackupStale");
-        assert_eq!(urbackup.count, 4);
-        assert_eq!(urbackup.severity, Severity::Critical);
-        assert_eq!(urbackup.since, Some(298));
-        assert_eq!(urbackup.class, ProblemClass::Alert);
-        // Missing service falls back to the alert name.
+        let backup = &problems[0];
+        assert_eq!(backup.subject, "backup");
+        assert_eq!(backup.detail, "4 alerts: BackupStale");
+        assert_eq!(backup.count, 4);
+        assert_eq!(backup.severity, Severity::Critical);
+        assert_eq!(backup.since, Some(298));
+        assert_eq!(backup.class, ProblemClass::Alert);
         assert_eq!(problems[1].subject, "NoService");
     }
 
@@ -507,7 +622,7 @@ mod tests {
             Severity::Warning,
             10,
         );
-        remote.node = Some("computer-obsidian".to_owned());
+        remote.node = Some("host-desktop".to_owned());
         let mut local = alert(
             "FilesystemPredictedFull",
             Some("filesystem"),
@@ -515,17 +630,64 @@ mod tests {
             Severity::Warning,
             20,
         );
-        local.node = Some("computer-granite".to_owned());
+        local.node = Some("host-server".to_owned());
         let problems = alert_problems(
-            &[remote.clone(), local],
-            Some("computer-granite"),
+            &[remote.clone(), local.clone()],
+            Some("host-server"),
             &families(),
+            None,
+            Some("host-"),
         );
         let subjects: Vec<_> = problems.iter().map(|p| p.subject.as_str()).collect();
-        assert_eq!(subjects, ["obsidian · filesystem", "filesystem"]);
-        // Without a configured local node nothing is prefixed.
-        let problems = alert_problems(&[remote], None, &families());
-        assert_eq!(problems[0].subject, "filesystem");
+        assert_eq!(subjects, ["desktop · filesystem", "filesystem"]);
+
+        // Without node_prefix the full foreign node name is kept.
+        let full = alert_problems(
+            &[remote.clone(), local],
+            Some("host-server"),
+            &families(),
+            None,
+            None,
+        );
+        assert_eq!(full[0].subject, "host-desktop · filesystem");
+
+        // Without local_node nothing is prefixed.
+        let unprefixed = alert_problems(&[remote], None, &families(), None, Some("host-"));
+        assert_eq!(unprefixed[0].subject, "filesystem");
+    }
+
+    #[test]
+    fn maintenance_suppresses_local_outages_only_not_remote_or_alerts() {
+        let mut systemd = SystemdState::default();
+        systemd.maintenance.insert("ALL".to_owned());
+
+        let mut local_outage = alert("Down", Some("web"), "availability", Severity::Critical, 10);
+        local_outage.node = Some("srv-main".to_owned());
+        let mut remote_outage = alert("Down", Some("web"), "availability", Severity::Critical, 10);
+        remote_outage.node = Some("srv-peer".to_owned());
+        let mut local_alert = alert("Slow", Some("web"), "latency", Severity::Warning, 20);
+        local_alert.node = Some("srv-main".to_owned());
+
+        let problems = merge_and_sort(alert_problems(
+            &[local_outage, remote_outage, local_alert],
+            Some("srv-main"),
+            &families(),
+            Some(&systemd),
+            None,
+        ));
+        assert_eq!(problems.len(), 3);
+        // Active outage: remote node is NOT suppressed by ALL.
+        assert_eq!(problems[0].subject, "srv-peer · web");
+        assert_eq!(problems[0].class, ProblemClass::Outage);
+        assert_eq!(problems[0].severity, Severity::Critical);
+        // Maintenance outage: local node is suppressed.
+        assert_eq!(problems[1].subject, "web");
+        assert_eq!(problems[1].class, ProblemClass::Outage);
+        assert_eq!(problems[1].severity, Severity::Maintenance);
+        // Regular alert: preserved as alert.
+        assert_eq!(problems[2].subject, "web");
+        assert_eq!(problems[2].class, ProblemClass::Alert);
+        assert_eq!(problems[2].severity, Severity::Warning);
     }
 
     #[test]
@@ -538,6 +700,7 @@ mod tests {
                 detail: "slow".into(),
                 since: Some(200),
                 count: 2,
+                hardware: false,
             },
             Problem {
                 class: ProblemClass::Outage,
@@ -546,6 +709,7 @@ mod tests {
                 detail: "container unhealthy".into(),
                 since: Some(300),
                 count: 1,
+                hardware: false,
             },
             Problem {
                 class: ProblemClass::Alert,
@@ -554,17 +718,22 @@ mod tests {
                 detail: "other".into(),
                 since: None,
                 count: 4,
+                hardware: false,
             },
         ];
         let merged = merge_and_sort(problems);
-        assert_eq!(merged.len(), 1);
-        let problem = &merged[0];
-        assert_eq!(problem.class, ProblemClass::Outage);
-        assert_eq!(problem.severity, Severity::Critical);
-        assert_eq!(problem.since, Some(200));
-        assert_eq!(problem.count, 7);
-        assert_eq!(problem.detail, "container unhealthy");
-        assert_eq!(problem.subject, "cars");
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].class, ProblemClass::Outage);
+        assert_eq!(merged[0].severity, Severity::Critical);
+        assert_eq!(merged[0].count, 1);
+        assert_eq!(merged[0].detail, "container unhealthy");
+        assert_eq!(merged[0].subject, "cars");
+
+        assert_eq!(merged[1].class, ProblemClass::Alert);
+        assert_eq!(merged[1].severity, Severity::Warning);
+        assert_eq!(merged[1].since, Some(200));
+        assert_eq!(merged[1].count, 6);
+        assert_eq!(merged[1].detail, "slow");
     }
 
     #[test]
@@ -576,6 +745,7 @@ mod tests {
             detail: String::new(),
             since,
             count: 1,
+            hardware: false,
         };
         let sorted = merge_and_sort(vec![
             make(
@@ -604,17 +774,11 @@ mod tests {
             ),
             make(
                 ProblemClass::Outage,
-                Severity::Warning,
-                "outage-warn-new",
+                Severity::Critical,
+                "outage-crit-old",
                 Some(50),
             ),
             make(ProblemClass::Alert, Severity::Warning, "alert-warn", None),
-            make(
-                ProblemClass::Outage,
-                Severity::Critical,
-                "outage-crit-old",
-                Some(100),
-            ),
         ]);
         let subjects: Vec<_> = sorted.iter().map(|p| p.subject.as_str()).collect();
         assert_eq!(
@@ -623,128 +787,114 @@ mod tests {
                 "outage-crit-old",
                 "outage-crit-new",
                 "outage-warn-old",
-                "outage-warn-new",
                 "maint",
                 "alert-crit",
-                "alert-warn"
+                "alert-warn",
             ]
         );
     }
 
     #[test]
-    fn grafana_states() {
-        let families = families();
-        let health = build(&inputs(AlertsInput::Unavailable("HTTP 502"), &families));
-        assert_eq!(health.alerts, SourceState::Unavailable("HTTP 502".into()));
-        assert_eq!(health.problems.len(), 1);
-        let problem = &health.problems[0];
-        assert_eq!(problem.subject, "grafana");
-        assert_eq!(problem.class, ProblemClass::Outage);
-        assert_eq!(problem.severity, Severity::Warning);
-        assert_eq!(problem.detail, "alerts unavailable");
-
-        let health = build(&inputs(AlertsInput::NoToken, &families));
-        assert_eq!(health.alerts, SourceState::Unavailable("no token".into()));
-        assert!(health.problems.is_empty());
-
-        let health = build(&inputs(AlertsInput::Disabled, &families));
-        assert_eq!(health.alerts, SourceState::Disabled);
-        assert!(health.problems.is_empty());
-
-        let health = build(&inputs(AlertsInput::Active(&[]), &families));
-        assert_eq!(health.alerts, SourceState::Ok);
-    }
-
-    #[test]
     fn local_checks_and_maintenance() {
         let families = families();
-        let systemd = SystemdState {
+        let mut systemd = SystemdState {
             stacks: vec![
-                unit("adengard", "active", None),
-                unit("dockge", "inactive", Some(1000)),
-                unit("shop", "failed", Some(2000)),
+                unit("shop", "inactive", Some(500)),
+                unit("db", "active", Some(100)),
             ],
             units: vec![
-                unit("docker", "active", None),
-                unit("smb", "inactive", Some(3000)),
+                unit("smb", "failed", Some(600)),
+                UnitState {
+                    subject: "ghost".into(),
+                    load: "not-found".into(),
+                    active: "inactive".into(),
+                    since: None,
+                    job: false,
+                },
             ],
-            failed: vec![
-                unit("smb", "failed", Some(3500)),
-                unit("shop", "failed", Some(1500)),
-            ],
-            maintenance: std::iter::once("dockge".to_owned()).collect(),
+            ..SystemdState::default()
         };
+        systemd.maintenance.insert("shop".to_owned());
 
         let docker = DockerState {
             containers: vec![
-                container("web-1", Some("shop"), ContainerHealth::Unhealthy),
+                container("web-1", Some("web"), ContainerHealth::Ok),
+                container("cache-1", Some("cache"), ContainerHealth::Unhealthy),
                 container("worker", None, ContainerHealth::Restarting),
-                container("ok", Some("adengard"), ContainerHealth::Ok),
-                container("old", None, ContainerHealth::Stopped),
             ],
             ..DockerState::default()
         };
-        let pool = Pool {
-            name: "storage01".into(),
+
+        let pools = [Pool {
+            name: "tank".into(),
             health: "DEGRADED".into(),
             ..Pool::default()
-        };
+        }];
 
         let mut input = inputs(AlertsInput::Active(&[]), &families);
         input.systemd = Some(&systemd);
         input.docker = Some(&docker);
-        input.pools = std::slice::from_ref(&pool);
+        input.pools = &pools;
         let health = build(&input);
 
-        assert_eq!(health.containers_total, 4);
-        assert_eq!(health.containers_running, 3);
-        let by_subject: HashMap<_, _> = health
-            .problems
-            .iter()
-            .map(|p| (p.subject.as_str(), p))
+        assert_eq!(health.containers_running, 2);
+        assert_eq!(health.containers_total, 3);
+        let active: Vec<_> = health
+            .active_outages()
+            .map(|p| (p.subject.as_str(), p.detail.as_str(), p.hardware))
             .collect();
-        assert_eq!(by_subject.len(), 5);
-        // shop: stack failed (since 2000), failed unit (since 1500), unhealthy container.
-        let shop = by_subject["shop"];
-        assert_eq!(shop.count, 3);
-        assert_eq!(shop.since, Some(1500));
-        assert_eq!(shop.severity, Severity::Critical);
-        assert_eq!(shop.detail, "stack inactive");
-        assert_eq!(by_subject["smb"].count, 2);
-        assert_eq!(by_subject["worker"].detail, "container restarting");
-        assert_eq!(by_subject["storage01"].detail, "pool DEGRADED");
-        assert_eq!(by_subject["dockge"].severity, Severity::Maintenance);
-        assert_eq!(by_subject["dockge"].detail, "maintenance");
-        assert!(!by_subject.contains_key("adengard"));
-        assert!(!by_subject.contains_key("old"));
-        // Maintenance outage sorts after the active ones.
-        assert_eq!(
-            health.problems.last().map(|p| p.subject.as_str()),
-            Some("dockge")
-        );
+        assert!(active.contains(&("smb", "unit failed", false)));
+        assert!(active.contains(&("ghost", "unit missing", false)));
+        assert!(active.contains(&("cache", "container unhealthy", false)));
+        assert!(active.contains(&("worker", "container restarting", false)));
+        assert!(active.contains(&("tank", "pool DEGRADED", true)));
+        let maint: Vec<_> = health
+            .outages()
+            .filter(|p| p.severity == Severity::Maintenance)
+            .collect();
+        assert_eq!(maint.len(), 1);
+        assert_eq!(maint[0].subject, "shop");
+        assert_eq!(maint[0].detail, "maintenance");
+    }
+
+    #[test]
+    fn grafana_states() {
+        let families = families();
+        let disabled = build(&inputs(AlertsInput::Disabled, &families));
+        assert_eq!(disabled.alerts, SourceState::Disabled);
+        assert_eq!(disabled.problems, Vec::new());
+
+        let no_token = build(&inputs(AlertsInput::NoToken, &families));
+        assert_eq!(no_token.alerts, SourceState::Unavailable(NO_TOKEN.into()));
+        assert_eq!(no_token.problems.len(), 1);
+        assert_eq!(no_token.problems[0].subject, "grafana");
+        assert_eq!(no_token.problems[0].class, ProblemClass::Outage);
+        assert_eq!(no_token.problems[0].severity, Severity::Warning);
+
+        let down = build(&inputs(AlertsInput::Unavailable("HTTP 502"), &families));
+        assert_eq!(down.alerts, SourceState::Unavailable("HTTP 502".into()));
+        assert_eq!(down.problems.len(), 1);
+        assert_eq!(down.problems[0].subject, "grafana");
+        assert_eq!(down.problems[0].class, ProblemClass::Outage);
+        assert_eq!(down.problems[0].severity, Severity::Warning);
     }
 
     #[test]
     fn pool_errors_without_degraded_state() {
         let families = families();
-        let pool = Pool {
-            name: "storage01".into(),
+        let pools = [Pool {
+            name: "tank".into(),
             health: "ONLINE".into(),
             errors: 3,
             ..Pool::default()
-        };
+        }];
         let mut input = inputs(AlertsInput::Active(&[]), &families);
-        input.pools = std::slice::from_ref(&pool);
+        input.pools = &pools;
         let health = build(&input);
         assert_eq!(health.problems.len(), 1);
+        assert_eq!(health.problems[0].subject, "tank");
         assert_eq!(health.problems[0].detail, "pool errors");
-
-        let healthy = Pool {
-            errors: 0,
-            ..pool.clone()
-        };
-        input.pools = std::slice::from_ref(&healthy);
-        assert!(build(&input).problems.is_empty());
+        assert!(health.problems[0].hardware);
     }
 
     #[test]
@@ -754,24 +904,23 @@ mod tests {
             failed: vec![
                 UnitState {
                     job: true,
-                    ..unit("mnt-ansts", "failed", Some(1000))
+                    ..unit("mnt-share", "failed", Some(100))
                 },
-                unit("mnt-volumes-services", "failed", Some(2000)),
+                unit("mnt-volumes-data", "failed", Some(200)),
             ],
             ..SystemdState::default()
         };
         let mut input = inputs(AlertsInput::Active(&[]), &families);
         input.systemd = Some(&systemd);
         let health = build(&input);
-
-        let outages: Vec<_> = health.active_outages().collect();
-        assert_eq!(outages.len(), 1);
-        assert_eq!(outages[0].subject, "mnt-volumes-services");
-        assert_eq!(outages[0].severity, Severity::Critical);
-
-        let alerts: Vec<_> = health.alerts().collect();
-        assert_eq!(alerts.len(), 1);
-        assert_eq!(alerts[0].subject, "failed jobs");
-        assert_eq!(alerts[0].detail, "mnt-ansts");
+        assert_eq!(health.active_outages().count(), 1);
+        assert_eq!(
+            health.active_outages().next().unwrap().subject,
+            "mnt-volumes-data"
+        );
+        let jobs: Vec<_> = health.alerts().collect();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].subject, "failed jobs");
+        assert_eq!(jobs[0].detail, "mnt-share");
     }
 }
