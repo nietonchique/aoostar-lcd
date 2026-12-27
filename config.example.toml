@@ -8,7 +8,7 @@
 # USB-serial device of the front panel (AOOSTAR WTR MAX / GEM12+ PRO).
 device = "/dev/serial/by-id/usb-Synwit_USB_Virtual_COM-if00"
 # Panel UI language: "auto" (follow system locale) or a code matching
-# i18n/<code>.toml (en, ru, de, es, fr, ko, pl, tr, uk, zh).
+# i18n/<code>.toml. See the language table in README.md for available codes.
 language = "en"
 # Optional directory with extra or overridden translation tables (<dir>/<code>.toml).
 # i18n_dir = "/etc/aoostar-lcd/i18n"
@@ -18,10 +18,6 @@ page_seconds = 10
 # ci, hdd, zfs, temps, load, space). Must include at least one permanent page
 # (home, temps, load, space). Omit for the built-in order.
 # pages = ["home", "problems", "external", "ci", "hdd", "zfs", "temps", "load", "space"]
-# Optional per-page duration overrides in seconds.
-# [display.durations]
-# home = 20
-# problems = 15
 # Target frame cadence in milliseconds (default: 1000).
 # frame_interval_ms = 1000
 # Force a full non-differential frame refresh at least every N seconds (default: 30).
@@ -35,19 +31,24 @@ page_seconds = 10
 # Status-bar clock offset from UTC in minutes (0 = UTC).
 # clock_utc_offset_minutes = 0
 
+# Optional per-page duration overrides in seconds.
+# [display.durations]
+# home = 20
+# problems = 15
+
 [thresholds]
 # [warning, critical] boundaries; values at or above a boundary take its colour.
-cpu_temp_c = [90, 97]
+cpu_temp_c = [88, 95]
 gpu_temp_c = [80, 88]
 nvme_temp_c = [65, 75]
 hdd_temp_c = [45, 50]
 ram_temp_c = [70, 80]
 memory_used_percent = [85, 95]
 space_used_percent = [85, 95]
-# Above the warning value the HDD page joins the rotation.
+# The HDD page joins the rotation at or above the warning value.
 hdd_busy_percent = [10, 80]
 # Pipeline age in minutes before the CI indicator changes colour.
-ci_minutes = [720, 1440]
+ci_minutes = [15, 45]
 
 [alarms]
 # Policy controlling which failures trigger the full-screen alarm takeover.
@@ -69,7 +70,7 @@ flash = "title"
 # Maximum enabled `[[external]]` JSON files (default: 8).
 # max_external = 8
 
-# Optional integrations are disabled by default so the example works on any host.
+# This example disables Docker and GPU polling. Omit these tables to probe both.
 [sources.docker]
 enabled = false
 # interval_secs = 5
@@ -175,7 +176,8 @@ units = []
 
 # CI integration (optional): Docker CI classifiers and Prometheus queue queries.
 # [ci]
-# providers = ["woodpecker"]
+# Enable sources.docker above for running jobs. The first matching provider wins.
+# providers = ["woodpecker", "gitea"]
 # prometheus_url = "http://prometheus.example:9090"
 # queue_query = "sum(ci_queued_tasks)"
 # oldest_query = "max(ci_oldest_queued_task_age_seconds)"
@@ -183,10 +185,14 @@ units = []
 # id_label = "wp_uuid"
 # step_label = "wp_step"
 # [ci.gitea]
+# Optional Docker label keys for task ID, repository and step.
+# id_label = "example.task"
+# repo_label = "example.repo"
+# step_label = "example.step"
 # name_pattern = "^GITEA-ACTIONS-TASK-(?P<task>[0-9]+)-WORKFLOW-(?P<workflow>.+?)-JOB-(?P<job>.+)-[[:xdigit:]]+$"
 
 # Optional user-defined local JSON metric/alert files (schema v1).
-# Replace the target file atomically from your own producer script; example JSON:
+# Replace the file atomically. Use current Unix seconds for timestamp on each update.
 # {"version":1,"timestamp":1798371213,"metrics":[{"label":"UPS","value":"81 %"}],"alerts":[{"subject":"Battery","severity":"warning","detail":"On battery","class":"alert"}]}
 # [[external]]
 # id = "ups"

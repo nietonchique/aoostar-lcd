@@ -1,0 +1,115 @@
+# ქართული ინტერფეისის ტექსტები (მხედრული).
+
+name = "ქართული"
+plural_family = "none"
+
+[status]
+all_running = "ყველა მუშაობს"
+down = "არ მუშაობს"
+problem = "პრობლემა"
+maintenance = "ტექმომსახურება"
+alerts = "გაფრთხილება"
+alerts_unknown = "გაფრთხილება ?"
+
+[units]
+second = "წმ"
+minute = "წთ"
+hour = "სთ"
+day = "დღე"
+watt = "ვტ"
+rate = "მბ/წმ"
+bytes = ["ბ", "კბ", "მბ", "გბ", "ტბ", "პბ"]
+
+[alarm]
+title = "განგაში"
+missing = "არ არის"
+smart_failed = "SMART შეცდომა"
+pool_errors = "პულის შეცდომები"
+service_down = "გათიშულია"
+more = "და კიდევ {n}"
+
+[home]
+load = "დატვ."
+free_ram = "თავის. RAM"
+of = "/"
+idle = "უმოქმედო"
+max = "მაქს."
+paused = "პაუზა"
+read = "კითხვა"
+write = "ჩაწერა"
+smart_test = "SMART ტესტი"
+
+[problems]
+none = "პრობლემები არ არის"
+alerts_word = "გაფრთხილება"
+more_line = "კიდევ {count} · {alerts} გაფრთხილება"
+
+[ci]
+none = "აწყობა არ მიმდინარეობს"
+queue = "რიგი"
+waiting = "ელოდება"
+more_running = "კიდევ {n} მუშაობს"
+
+[hdd]
+disk = "დისკი"
+busy = "დატვ."
+read = "კითხვა მბ/წმ"
+write = "ჩაწერა მბ/წმ"
+missing = "დისკი არ არის"
+self_test = "ტესტი"
+none = "HDD არ არის კონფიგურირებული"
+
+[zfs]
+free_of = "თავის."
+eta = "დარჩა"
+activity = "HDD დატვირთვა, მბ/წმ"
+datasets_idle = "დატასეტები უმოქმედოა"
+
+[temps]
+ram = "RAM"
+fan = "ვენტ."
+gone = "არ არის"
+
+[load]
+memory = "მეხსიერება · თავის."
+no_data = "მონაცემები არ არის"
+
+[space]
+none = "ტომები არ არის კონფიგურირებული"
+gone = "არ არის"
+
+[external]
+none = "გარე მეტრიკები არ არის"
+
+[phase]
+startup = "გაშვება"
+uptime = "ჩართვიდან"
+all_up = "ყველა სერვისი მუშაობს"
+shutdown = "გამორთვა"
+reboot = "გადატვირთვა"
+elapsed = "გავიდა"
+all_stopped = "ყველა სერვისი გაჩერდა"
+status_unavailable = "სტატუსი მიუწვდომელია"
+
+[plurals]
+services_up.other = "სერვისი მუშაობს"
+services_stopped.other = "სერვისი გაჩერდა"
+containers.other = "{n} კონტეინერი"
+
+[details]
+"stack inactive" = "სტეკი არ მუშაობს"
+"unit failed" = "იუნიტი ჩავარდა"
+"unit missing" = "იუნიტი არ არის"
+"unit inactive" = "იუნიტი არააქტიურია"
+"container unhealthy" = "კონტეინერი გაუმართავია"
+"container restarting" = "კონტეინერი ხელახლა ეშვება"
+"maintenance" = "ტექმომსახურება"
+"alerts unavailable" = "გაფრთხილებები მიუწვდომელია"
+"pool errors" = "პულის შეცდომები"
+"source unavailable" = "წყარო მიუწვდომელია"
+"disk missing" = "დისკი არ არის"
+"SMART failed" = "SMART შეცდომა"
+pool_prefix = "პული "
+
+[subjects]
+"failed jobs" = "ჩავარდნილი დავალებები"

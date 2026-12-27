@@ -1,31 +1,44 @@
-# Where the data comes from
+# Data sources
 
-Everything the panel shows is read-only local state plus two optional
-scrapers. Nothing is written to the panel but pixels; nothing leaves the
-host.
+The panel samples `/proc` and NVMe temperatures on each tick. Other sources poll independently. In `[sources.<id>]`, set `interval_secs` to change the interval or `enabled = false` to skip the source entirely. The [example](../config.example.toml) disables Docker and GPU polling.
 
-| Source | Reads | Every | Feeds |
-|---|---|---|---|
-| `/proc` | `stat`, `loadavg`, `meminfo`, `uptime`, `diskstats`, `mountinfo` | 1 s | CPU load, RAM/swap, per-disk read/write/IOPS/busy, volume usage |
-| `/sys/class/hwmon` | temperature and fan sensors | 1 s | CPU/GPU/DIMM temps, fan rpm |
-| cgroup v2 tree | per-cgroup CPU and memory | 2 s | "top workloads" page (containers, services) |
-| `/proc/spl/kstat/zfs/<pool>/objset-*` | per-dataset logical I/O counters | 1 s | busiest datasets — who makes the HDDs work |
-| Docker Engine API | `/containers/json` over `services.docker_socket`; `CI_*` env of Woodpecker step containers | 5 s | unhealthy/restarting containers, running CI pipelines |
-| `systemctl` | `list-units` + `show` for configured stacks/units; `list-jobs` | 5 s / on stop | service outages, failed units, maintenance flags, shutdown-vs-reboot |
-| `nvidia-smi` | utilization, temperature, power, VRAM | 5 s | GPU tile |
-| `zpool status -j`, `zpool list` | pool/leaf health, capacity, scan | 30 s | ZFS page, pool alarms |
-| `smartctl -j -H -c -A` | health verdict, temperature, self-test progress | 60 s | HDD tiles, disk alarms |
-| Grafana alert API *(optional)* | firing alerts over HTTP with a Viewer token | 15 s | extra problems; `outage_families` escalate to ALARM |
-| Prometheus *(optional)* | Woodpecker queue gauges | 30 s | CI queue length and wait |
+| Source ID | Default interval | Input |
+|---|---|---|
+| `hwmon` | 1 s | CPU and RAM temperatures, fans |
+| `volumes` | 1 s | Configured `[[volume]]` paths |
+| `datasets` | 1 s | Dataset I/O for configured ZFS pools |
+| `cgroups` | 2 s | CPU and memory use by workload |
+| `systemd` | 5 s | Unit state, failures and maintenance markers |
+| `docker` | 5 s | Container health and running CI jobs |
+| `gpu` | 5 s | First NVIDIA GPU or `device` by index, UUID or PCI bus ID |
+| `alerts` | 15 s | Grafana alerts using a token from `alerts.token_file` |
+| `pools` | 30 s | `zpool` health, errors, capacity and scans |
+| `queue` | 30 s | Prometheus queue queries |
+| `smart` | 60 s | `smartctl` health, temperatures and self-tests for configured HDDs |
 
-## How merging works
+Use `sources.hwmon` chip and CPU label lists to override sensor detection. An empty list disables that category.
 
-- `/proc`-level sources are sampled on the render thread every second; each
-  slow source refreshes on its own background-thread interval and the merge
-  reads only the latest stored value, so a 30 s source never delays a frame.
-- A failed source keeps its last good value for three intervals, then the
-  page shows `--`. An unreachable Grafana becomes a problem row itself.
-- Docker container environments are not read: only the `CI_*` keys of
-  Woodpecker step containers are kept, everything else is dropped.
-- Disk identities come from the configuration (`[[disk]].by_id`); ZFS leaf
-  devices and `smartctl` results are mapped back to those labels for display.
+## Missing data
+
+Readings expire after `sources.grace_intervals` polling intervals (default 3). Stale values show as `--`. A required source also raises a warning if it fails to produce fresh data. Explicitly enabling a source makes it required by default. Set `required = false` for optional hardware. `snapshot` and `check` wait up to `sources.snapshot_timeout_secs` (default 30 s) for workers.
+
+## CI and Grafana
+
+Set `sources.docker.enabled = true` and `ci.providers = ["woodpecker", "gitea"]` to show both providers. The first match wins. Ephemeral jobs appear on CI. Persistent runners still receive health checks.
+
+- Woodpecker uses step labels and selected `CI_*` fields. The default provider list contains only Woodpecker.
+- Gitea Actions uses configured labels or a full container name match outside Compose. See `[ci.gitea]` in the example for the `task`, `workflow` and `job` groups.
+- Queue polling requires both `ci.prometheus_url` and `ci.queue_query`. `ci.oldest_query` returns the oldest wait in seconds.
+- Use direct HTTPS endpoints for Grafana and Prometheus. The client verifies certificates and skips redirects. Keep the Grafana token readable only by the service account.
+
+## Local JSON
+
+Configure a unique `[[external]]` ID and an absolute file path outside `/proc`, `/sys` and `/dev`. Use a regular file up to 64 KiB. Replace it atomically, filling `timestamp` with current Unix seconds on every update.
+
+```json
+{"version":1,"timestamp":1798371213,"metrics":[{"label":"UPS","value":"81 %"}],"alerts":[{"subject":"Battery","severity":"warning","detail":"On battery","class":"alert"}]}
+```
+
+Both arrays are optional. The External page cycles through groups of three metrics in file and array order. Alerts accept `warning` or `critical`. Only `allow_outage = true` permits `class = "outage"` to trigger a service alarm.
+
+Set `max_age_secs` at least as high as `interval_secs`. If updates stop or fail validation, the last valid data expires at `timestamp + max_age_secs` and a warning appears. `sources.max_external` defaults to eight enabled files.

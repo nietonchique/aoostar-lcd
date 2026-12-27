@@ -7,31 +7,32 @@ publish = false
 rust-version.workspace = true
 edition.workspace = true
 authors.workspace = true
-license.workspace = true
+license-file = "../../LICENSE"
 repository.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
-ab_glyph = "0.2"
-anyhow = "1.0"
+ab_glyph = "0.2.33"
+anyhow = "1.0.105"
 asterctl-lcd = { path = "../asterctl-lcd" }
-clap = { version = "4.5", features = ["derive"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
-include_dir = "0.7"
-regex = "1.11"
-rustix = { version = "1", default-features = false, features = ["std", "fs", "event"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-signal-hook = "0.3"
-tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
-toml = "0.8"
-ureq = { version = "2.12", default-features = false, features = ["tls"] }
+clap = { version = "4.6.10", features = ["derive"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+include_dir = "0.7.4"
+regex = "1.13.2"
+rustix = { version = "1.1.7", default-features = false, features = ["std", "fs", "event"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+signal-hook = { version = "0.4.6", default-features = false }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse"] }
+ureq = { version = "3.6.1", default-features = false, features = ["rustls"] }
 
 [package.metadata.deb]
 maintainer = "Aleksandr Ryzhkov <nietonchique@users.noreply.github.com>"
-copyright = "2025, Aleksandr Ryzhkov"
+copyright = "2025-2026, Aleksandr Ryzhkov"
+license-file = ["../../LICENSE", "0"]
 section = "utils"
 priority = "optional"
 # $auto resolves the shared-library deps from the built binary (libc6, libudev1 ...).
@@ -54,6 +55,8 @@ assets = [
     # overwrite a locally modified /etc/aoostar-lcd.toml; do NOT add conf-files).
     ["../../config.example.toml", "etc/aoostar-lcd.toml", "644"],
     ["../../README.md", "usr/share/doc/aoostar-lcd/README.md", "644"],
+    ["../asterctl-lcd/LICENSE-*", "usr/share/doc/aoostar-lcd/asterctl-lcd/", "644"],
+    ["fonts/OFL*.txt", "usr/share/doc/aoostar-lcd/fonts/", "644"],
 ]
 
 [package.metadata.deb.systemd-units]
@@ -72,7 +75,7 @@ stop-on-upgrade = true
 # host layout. Output lands in crates/aoostar-lcd/target/generate-rpm/.
 # ---------------------------------------------------------------------------
 [package.metadata.generate-rpm]
-license = "MIT OR Apache-2.0"
+license = "LicenseRef-MITNC-1.0 AND (MIT OR Apache-2.0) AND OFL-1.1"
 release = "1"
 requires = { systemd = "*" }
 recommends = { smartmontools = "*" }
@@ -82,6 +85,9 @@ assets = [
     { source = "../../config.example.toml", dest = "/etc/aoostar-lcd.toml", mode = "644", config = "noreplace" },
     { source = "../../packaging/systemd/aoostar-lcd.service", dest = "/usr/lib/systemd/system/aoostar-lcd.service", mode = "644" },
     { source = "../../README.md", dest = "/usr/share/doc/aoostar-lcd/README.md", mode = "644", doc = true },
+    { source = "../../LICENSE", dest = "/usr/share/licenses/aoostar-lcd/LICENSE", mode = "644", doc = true },
+    { source = "../asterctl-lcd/LICENSE-*", dest = "/usr/share/licenses/aoostar-lcd/asterctl-lcd/", mode = "644", doc = true },
+    { source = "fonts/OFL*.txt", dest = "/usr/share/licenses/aoostar-lcd/fonts/", mode = "644", doc = true },
 ]
 # rpm-rs expands no macros, so the scriptlets are the raw systemctl commands
 # from the Fedora systemd packaging guidelines. $1 = number of packages left:

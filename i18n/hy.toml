@@ -1,0 +1,118 @@
+# Հայերեն միջերեսի տեքստեր (արևելահայերեն)։
+
+name = "Հայերեն"
+plural_family = "hy"
+
+[status]
+all_running = "ԲՈԼՈՐՆ ԱՇԽԱՏՈՒՄ ԵՆ"
+down = "ՉԻ ԱՇԽԱՏՈՒՄ"
+problem = "ԽՆԴԻՐ"
+maintenance = "ՍՊԱՍԱՐԿՈՒՄ"
+alerts = "ահազանգեր"
+alerts_unknown = "ահազանգեր ?"
+
+[units]
+second = "վրկ"
+minute = "ր"
+hour = "ժ"
+day = "օր"
+watt = "Վտ"
+rate = "ՄԲ/վ"
+bytes = ["Բ", "ԿԲ", "ՄԲ", "ԳԲ", "ՏԲ", "ՊԲ"]
+
+[alarm]
+title = "ՏԱԳՆԱՊ"
+missing = "բացակայում է"
+smart_failed = "SMART ԽԱՓԱՆՈՒՄ"
+pool_errors = "պուլի սխալներ"
+service_down = "կանգնած է"
+more = "ևս {n}"
+
+[home]
+load = "ծանր."
+free_ram = "ԱԶԱՏ RAM"
+of = "/"
+idle = "պարապուրդ"
+max = "մաքս."
+paused = "դադար"
+read = "ընթերցում"
+write = "գրառում"
+smart_test = "SMART թեստ"
+
+[problems]
+none = "խնդիրներ չկան"
+alerts_word = "ահազանգեր"
+more_line = "ևս {count} · {alerts} ահազանգ"
+
+[ci]
+none = "կառուցումներ չկան"
+queue = "հերթ"
+waiting = "սպասում է"
+more_running = "ևս {n} ընթացքում"
+
+[hdd]
+disk = "սկավառակ"
+busy = "ծանր."
+read = "ընթերցում ՄԲ/վ"
+write = "գրառում ՄԲ/վ"
+missing = "սկավառակ չկա"
+self_test = "թեստ"
+none = "HDD-ներ կարգավորված չեն"
+
+[zfs]
+free_of = "ազատ"
+eta = "մնաց"
+activity = "HDD ակտիվություն, ՄԲ/վ"
+datasets_idle = "դատասեթերն անգործ են"
+
+[temps]
+ram = "RAM"
+fan = "FAN"
+gone = "չկա"
+
+[load]
+memory = "ՀԻՇՈՂՈՒԹՅՈՒՆ · ազատ"
+no_data = "տվյալներ չկան"
+
+[space]
+none = "հատորներ կարգավորված չեն"
+gone = "չկա"
+
+[external]
+none = "արտաքին մետրիկներ չկան"
+
+[phase]
+startup = "ՄԵԿՆԱՐԿ"
+uptime = "մեկնարկից"
+all_up = "բոլոր ծառայություններն աշխատում են"
+shutdown = "ԱՆՋԱՏՈՒՄ"
+reboot = "ՎԵՐԱԳՈՐԾԱՐԿՈՒՄ"
+elapsed = "անցել է"
+all_stopped = "բոլոր ծառայությունները կանգնած են"
+status_unavailable = "կարգավիճակն անհասանելի է"
+
+[plurals]
+services_up.one = "աշխատում է"
+services_up.other = "աշխատում են"
+services_stopped.one = "կանգնեցված է"
+services_stopped.other = "կանգնեցված են"
+containers.one = "{n} կոնտեյներ"
+containers.other = "{n} կոնտեյներ"
+
+[details]
+"stack inactive" = "ստեկը չի աշխատում"
+"unit failed" = "յունիթի խափանում"
+"unit missing" = "յունիթը բացակայում է"
+"unit inactive" = "յունիթն ակտիվ չէ"
+"container unhealthy" = "կոնտեյներն անսարք է"
+"container restarting" = "կոնտեյները վերագործարկվում է"
+"maintenance" = "սպասարկում"
+"alerts unavailable" = "ահազանգերն անհասանելի են"
+"pool errors" = "պուլի սխալներ"
+"source unavailable" = "աղբյուրն անհասանելի է"
+"disk missing" = "սկավառակը բացակայում է"
+"SMART failed" = "SMART խափանում"
+pool_prefix = "պուլ "
+
+[subjects]
+"failed jobs" = "ձախողված առաջադրանքներ"

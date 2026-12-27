@@ -30,9 +30,9 @@ pub(super) fn alarm(view: &View<'_>) -> Canvas {
         }
         AlarmFlash::Title => {
             if view.flash {
-                (BACKGROUND, TEXT, TEXT)
-            } else {
                 (BACKGROUND, RED, TEXT)
+            } else {
+                (BACKGROUND, TEXT, TEXT)
             }
         }
         AlarmFlash::Off => (BACKGROUND, RED, TEXT),
@@ -205,7 +205,14 @@ fn phase_frame(
     let big_baseline = title_baseline + 34.0 + Canvas::cap_height(VALUE_L);
     canvas.text(x - 3.0, big_baseline, Align::Left, fitted, &big);
     let label_baseline = big_baseline + 18.0 + Canvas::cap_height(LABEL);
-    canvas.text(x, label_baseline, Align::Left, LABEL, &head.big_label);
+    canvas.text_fit(
+        x,
+        label_baseline,
+        Align::Left,
+        LABEL,
+        panel_w - 2.0 * PAD,
+        &head.big_label,
+    );
     if let Some(progress) = head.progress {
         canvas.meter(
             Area::new(x, label_baseline + 16.0, panel_w - 2.0 * PAD, 12.0),
@@ -234,11 +241,12 @@ fn phase_frame(
     let list_w = WIDTH - MARGIN - list_x;
     if rows.is_empty() {
         let style = TITLE.color(MUTED);
-        canvas.text(
+        canvas.text_fit(
             list_x + list_w / 2.0,
             cap_center_baseline(top, height, style),
             Align::Center,
             style,
+            list_w,
             empty,
         );
         return;

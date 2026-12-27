@@ -1,0 +1,115 @@
+# Аԥсшәа аинтерфеис ацәаҳәақәа (Abkhaz).
+
+name = "Аԥсшәа"
+plural_family = "none"
+
+[status]
+all_running = "ЗЕГЬЫ АУС АУЕИТ"
+down = "АУС АУАМ"
+problem = "АУАДАҨРА"
+maintenance = "АМАҴЗУРА"
+alerts = "ардыррақәа"
+alerts_unknown = "ардыррақәа ?"
+
+[units]
+second = "с"
+minute = "мин"
+hour = "сааҭ"
+day = "мш"
+watt = "Вт"
+rate = "МБ/с"
+bytes = ["Б", "КБ", "МБ", "ГБ", "ТБ", "ПБ"]
+
+[alarm]
+title = "АМАШӘЫР"
+missing = "иӡит"
+smart_failed = "SMART агха"
+pool_errors = "апул агхақәа"
+service_down = "аус ауам"
+more = "иҵегь {n}"
+
+[home]
+load = "аидара"
+free_ram = "ИҬАЦӘУ RAM"
+of = "/"
+idle = "ҭынч"
+max = "макс."
+paused = "ааҭгылара"
+read = "аԥхьара"
+write = "анҵара"
+smart_test = "SMART аԥышәара"
+
+[problems]
+none = "ауадаҩра ыҟам"
+alerts_word = "ардыррақәа"
+more_line = "иҵегь {count} · ардыррақәа: {alerts}"
+
+[ci]
+none = "аизгарақәа мҩаԥысуам"
+queue = "аишьҭагыла"
+waiting = "иазԥшуеит"
+more_running = "иҵегь {n} аус ауеит"
+
+[hdd]
+disk = "асанҭыр"
+busy = "аидара"
+read = "аԥхьара МБ/с"
+write = "анҵара МБ/с"
+missing = "асанҭыр ыҟам"
+self_test = "аԥышәара"
+none = "HDD ирхиам"
+
+[zfs]
+free_of = "иҭацәу"
+eta = "иҵегь"
+activity = "HDD аусура, МБ/с"
+datasets_idle = "адыррақәа реизгақәа ҭынчуп"
+
+[temps]
+ram = "RAM"
+fan = "ВЕНТ"
+gone = "ыҟам"
+
+[load]
+memory = "АГӘЫНКЫЛАРА · иҭацәу"
+no_data = "адыррақәа ыҟам"
+
+[space]
+none = "атомқәа ирхиам"
+gone = "ыҟам"
+
+[external]
+none = "адәныҟатәи аметрикақәа ыҟам"
+
+[phase]
+startup = "АДӘЫҚӘҴАРА"
+uptime = "аҿакра аахыс"
+all_up = "амаҵзурақәа аус руеит"
+shutdown = "АҾЫХРА"
+reboot = "АИҬАҾАКРА"
+elapsed = "ииасит"
+all_stopped = "амаҵзурақәа зегьы иаанкылоуп"
+status_unavailable = "астатус анеира алшом"
+
+[plurals]
+services_up.other = "амаҵзура аус ауеит"
+services_stopped.other = "амаҵзура иаанкылоуп"
+containers.other = "{n} контеинер"
+
+[details]
+"stack inactive" = "астек аус ауам"
+"unit failed" = "аиунит агха"
+"unit missing" = "аиунит ыҟам"
+"unit inactive" = "аиунит иактивым"
+"container unhealthy" = "аконтеинер ибжьысуп"
+"container restarting" = "аконтеинер еиҭаруоит"
+"maintenance" = "амаҵзура"
+"alerts unavailable" = "ардыррақәа анеира алшом"
+"pool errors" = "апул агхақәа"
+"source unavailable" = "ахыҵхырҭа анеира алшом"
+"disk missing" = "асанҭыр ыҟам"
+"SMART failed" = "SMART агха"
+pool_prefix = "апул "
+
+[subjects]
+"failed jobs" = "аусқәа реиԥырҟьара"

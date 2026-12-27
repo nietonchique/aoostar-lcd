@@ -72,26 +72,27 @@ pub fn fetch(config: &AlertsConfig) -> Result<Vec<Alert>, FetchError> {
         config.grafana_url.trim_end_matches('/')
     );
     let mut request = super::http_agent()
-        .get(&url)
+        .get(url)
         .query("active", "true")
         .query("silenced", "false")
         .query("inhibited", "false")
-        .set("Authorization", &format!("Bearer {token}"))
-        .set("Accept", "application/json");
-    if let Some(host) = &config.grafana_host {
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Accept", "application/json");
+    if let Some(host) = config.grafana_host.as_deref() {
         // Grafana redirects requests whose Host is not its root URL.
-        request = request.set("Host", host);
+        request = request.header("Host", host);
     }
-    let response = request.call().map_err(|error| match error {
-        ureq::Error::Status(code, _) => FetchError::Failed(format!("HTTP {code}")),
-        ureq::Error::Transport(transport) => FetchError::Failed(transport.kind().to_string()),
-    })?;
-    if response.status() != 200 {
-        return Err(FetchError::Failed(format!("HTTP {}", response.status())));
+    let response = request
+        .call()
+        .map_err(|error| FetchError::Failed(super::describe_http_error(&error).into_owned()))?;
+    if response.status() != ureq::http::StatusCode::OK {
+        return Err(FetchError::Failed(format!(
+            "HTTP {}",
+            response.status().as_u16()
+        )));
     }
-    let body = response
-        .into_string()
-        .map_err(|_| FetchError::Failed("read error".to_owned()))?;
+    let body =
+        super::read_http_body(response).map_err(|_| FetchError::Failed("read error".to_owned()))?;
     parse_alerts(&body, &config.labels, &config.critical_values)
         .map_err(|_| FetchError::Failed("bad response".to_owned()))
 }
@@ -331,7 +332,7 @@ mod tests {
             let mut buf = [0u8; 1024];
             let _ = stream.read(&mut buf);
             let _ = stream.write_all(
-                b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/leak\r\nContent-Length: 0\r\n\r\n",
+                b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/leak\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
             );
         });
         let cfg = AlertsConfig {
@@ -348,19 +349,42 @@ mod tests {
         assert_eq!(err, FetchError::Failed("HTTP 302".into()));
         redir_thread.join().unwrap();
 
-        // 2. Valid 200 with custom labels.
+        // 2. 5xx status maps cleanly without leaking token or body.
+        let err_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let err_addr = err_listener.local_addr().unwrap();
+        let err_thread = thread::spawn(move || {
+            let (mut stream, _) = err_listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(
+                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndown",
+            );
+        });
+        let cfg_err = AlertsConfig {
+            grafana_url: format!("http://{err_addr}"),
+            ..cfg
+        };
+        assert_eq!(
+            fetch(&cfg_err).unwrap_err(),
+            FetchError::Failed("HTTP 503".into())
+        );
+        err_thread.join().unwrap();
+
+        // 3. Valid 200 with custom Host header and custom labels.
         let ok_listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let ok_addr = ok_listener.local_addr().unwrap();
         let ok_thread = thread::spawn(move || {
             let (mut stream, _) = ok_listener.accept().unwrap();
-            let mut buf = [0u8; 1024];
-            let _ = stream.read(&mut buf);
+            let mut buf = [0u8; 2048];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
             let body = r#"[{"labels":{"alertname":"DiskHot","app":"db","sev":"page","fam":"availability"},"annotations":{"summary":"hot"}}]"#;
             let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
             let _ = stream.write_all(resp.as_bytes());
+            req
         });
         let cfg_ok = AlertsConfig {
             grafana_url: format!("http://{ok_addr}"),
@@ -381,7 +405,24 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].service.as_deref(), Some("db"));
         assert_eq!(got[0].severity, Severity::Critical);
-        ok_thread.join().unwrap();
+        let req = ok_thread.join().unwrap();
+        assert!(
+            req.lines().any(|line| {
+                line.split_once(':').is_some_and(|(k, v)| {
+                    k.eq_ignore_ascii_case("host") && v.trim() == "grafana.example"
+                })
+            }),
+            "expected custom Host header in request: {req}"
+        );
+        assert!(
+            req.lines().any(|line| {
+                line.split_once(':').is_some_and(|(k, v)| {
+                    k.eq_ignore_ascii_case("authorization")
+                        && v.trim() == "Bearer secret-token-value"
+                })
+            }),
+            "expected Authorization header in request: {req}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

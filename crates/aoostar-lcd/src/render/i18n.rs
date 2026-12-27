@@ -33,6 +33,8 @@ pub struct I18n {
 enum PluralFamily {
     /// one / other
     En,
+    /// Armenian cardinal numbers use the singular form for both 0 and 1.
+    Hy,
     /// one / few / many / other (Russian, Ukrainian, Polish)
     Ru,
     /// No plural distinction (Chinese, Korean); every count uses "other".
@@ -43,7 +45,7 @@ enum PluralFamily {
 /// `zh`. `C`, `POSIX` and empty values have no language.
 fn base_locale(value: &str) -> Option<String> {
     let base = value
-        .split(['.', '_', '@'])
+        .split(['.', '_', '@', '-'])
         .next()?
         .trim()
         .to_ascii_lowercase();
@@ -158,6 +160,7 @@ impl I18n {
         if let Some(family) = root.get("plural_family").and_then(|v| v.as_str()) {
             self.plurals = match family {
                 "ru" | "uk" | "pl" => PluralFamily::Ru,
+                "hy" => PluralFamily::Hy,
                 "none" => PluralFamily::None,
                 _ => PluralFamily::En,
             };
@@ -238,13 +241,15 @@ impl I18n {
     /// Plural phrase with the count substituted.
     #[allow(clippy::literal_string_with_formatting_args)]
     pub fn tn(&self, key: &str, n: u64) -> String {
-        let category = match (self.plurals, n % 100, n % 10) {
-            (PluralFamily::En, 1, _) => "one",
-            (PluralFamily::None | PluralFamily::En, _, _) => "other",
-            (PluralFamily::Ru, 11..=14, _) => "many",
-            (PluralFamily::Ru, _, 1) => "one",
-            (PluralFamily::Ru, _, 2..=4) => "few",
-            (PluralFamily::Ru, _, _) => "many",
+        let category = match (self.plurals, n) {
+            (PluralFamily::En, 1) | (PluralFamily::Hy, 0..=1) => "one",
+            (PluralFamily::None | PluralFamily::En | PluralFamily::Hy, _) => "other",
+            (PluralFamily::Ru, _) => match (n % 100, n % 10) {
+                (11..=14, _) => "many",
+                (_, 1) => "one",
+                (_, 2..=4) => "few",
+                _ => "many",
+            },
         };
         self.plural
             .get(key)
@@ -372,6 +377,8 @@ mod tests {
 
     #[test]
     fn embedded_languages_load() {
+        assert_eq!(base_locale("ka-GE").as_deref(), Some("ka"));
+        assert_eq!(base_locale("kbd_RU.UTF-8").as_deref(), Some("kbd"));
         let en = I18n::english();
         assert_eq!(en.t("status.all_running"), "ALL RUNNING");
         assert_eq!(en.bytes(68 * 1024 * 1024 * 1024), "68 GB");
@@ -393,6 +400,16 @@ mod tests {
         let en = I18n::english();
         assert_eq!(en.tn("plurals.services_up", 7), "services up");
         assert_eq!(en.tn("plurals.containers", 17), "containers 17");
+        assert_eq!(en.tn("plurals.containers", 101), "containers 101");
+    }
+
+    #[test]
+    fn armenian_uses_singular_for_zero_and_one() {
+        let mut strings = I18n::english();
+        strings.merge(&parse("plural_family = 'hy'").unwrap());
+        assert_eq!(strings.tn("plurals.containers", 0), "container 0");
+        assert_eq!(strings.tn("plurals.containers", 1), "container 1");
+        assert_eq!(strings.tn("plurals.containers", 101), "containers 101");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publish the AUR package once an AUR account with an uploaded SSH key exists.
 # Usage: packaging/aur/publish.sh <ssh-key-path> [pkgname]
-# Defaults: key ~/.ssh/aur, package aoostar-lcd-bin.
+# Provide the AUR identity file explicitly. The default package is aoostar-lcd-bin.
 set -euo pipefail
 
 readonly KEY="${1:?usage: publish.sh <ssh-key-path> [pkgname]}"
@@ -28,7 +28,6 @@ work_dir="$(mktemp -d)"
 trap 'rm -rf -- "${work_dir}"' EXIT
 readonly work_dir
 
-# The package does not exist yet: clone fails, start from an empty repo.
 if ! git clone -q "${AUR_URL}" "${work_dir}/${PKG}"; then
   printf 'clone failed - account ready and key uploaded? see packaging/README.md\n' >&2
   exit 1

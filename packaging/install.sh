@@ -164,10 +164,18 @@ case "$MODE" in
     ;;
   tar)
     PREFIX="aoostar-lcd-${VERSION}-${TRIPLE}"
+    case "$VERSION" in
+      v1.0.*|v1.1.*|v1.2.0)
+        set -- "$PREFIX/LICENSE-MIT" "$PREFIX/LICENSE-APACHE" ;;
+      *)
+        set -- "$PREFIX/LICENSE" "$PREFIX/asterctl-lcd/LICENSE-MIT" \
+          "$PREFIX/asterctl-lcd/LICENSE-APACHE" "$PREFIX/fonts/OFL.txt" "$PREFIX/fonts/OFL-Noto.txt" ;;
+    esac
     tar -C "$TMP" -xzf "$ASSET_PATH" \
-      "${PREFIX}/aoostar-lcd" \
-      "${PREFIX}/aoostar-lcd.service" \
-      "${PREFIX}/config.example.toml"
+      "$PREFIX/aoostar-lcd" "$PREFIX/aoostar-lcd.service" "$PREFIX/config.example.toml" "$@"
+    for notice do
+      install -Dm644 "$TMP/$notice" "/usr/share/licenses/aoostar-lcd/${notice#*/}"
+    done
     install -Dm755 "$TMP/${PREFIX}/aoostar-lcd" /usr/bin/aoostar-lcd
     if [ ! -f /etc/aoostar-lcd.toml ]; then
       install -Dm644 "$TMP/${PREFIX}/config.example.toml" /etc/aoostar-lcd.toml

@@ -1,0 +1,116 @@
+# Къэбэрдеибзэ (адыгэбзэ / кабардино-черкесский) — строки интерфейса панели.
+
+name = "Къэбэрдеибзэ"
+# Количественные конструкции в кабардино-черкесском языке сохраняют неизменяемую форму существительного.
+plural_family = "none"
+
+[status]
+all_running = "ПСОРИ МЭЛАЖЬЭ"
+down = "ЛАЖЬЭКЪЫМ"
+problem = "ПРОБЛЕМЭ"
+maintenance = "ЗЭГЪЭПЭЩЫЖЫН"
+alerts = "алертхэр"
+alerts_unknown = "алертхэр ?"
+
+[units]
+second = "с"
+minute = "мин"
+hour = "сыхь"
+day = "махуэ"
+watt = "Вт"
+rate = "МБ/с"
+bytes = ["Б", "КБ", "МБ", "ГБ", "ТБ", "ПБ"]
+
+[alarm]
+title = "АВАРИЕ"
+missing = "кӏуэдащ"
+smart_failed = "SMART щыуагъэ"
+pool_errors = "пул щыуагъэхэр"
+service_down = "лажьэкъым"
+more = "икӏи иджыри {n}"
+
+[home]
+load = "нагр."
+free_ram = "ХУИТ ОЗУ"
+of = "/"
+idle = "тынш"
+max = "макс."
+paused = "паузэ"
+read = "еджэн"
+write = "тхэн"
+smart_test = "SMART тест"
+
+[problems]
+none = "проблемэ щыӏэкъым"
+alerts_word = "алерт"
+more_line = "иджыри {count} · алерт: {alerts}"
+
+[ci]
+none = "сборкэ щыӏэкъым"
+queue = "чэзу"
+waiting = "поплъэ"
+more_running = "иджыри {n} мэлажьэ"
+
+[hdd]
+disk = "диск"
+busy = "нагрузкэ"
+read = "еджэн МБ/с"
+write = "тхэн МБ/с"
+missing = "диск щыӏэкъым"
+self_test = "тест"
+none = "HDD гъэувакъым"
+
+[zfs]
+free_of = "хуит"
+eta = "иджыри"
+activity = "HDD лэжьыгъэ, МБ/с"
+datasets_idle = "датасетхэр тынш"
+
+[temps]
+ram = "ОЗУ"
+fan = "ВЕНТ"
+gone = "щыӏэкъым"
+
+[load]
+memory = "ПАМЯТЬ · хуит"
+no_data = "хъыбар щыӏэкъым"
+
+[space]
+none = "томхэр гъэувакъым"
+gone = "щыӏэкъым"
+
+[external]
+none = "щӏыб метрикэ щыӏэкъым"
+
+[phase]
+startup = "ЕГЪЭЖЬЭН"
+uptime = "лэжьыгъэ зэман"
+all_up = "къулыкъухэр мэлажьэ"
+shutdown = "ГЪЭУНКӀЫФЫН"
+reboot = "ЕГЪЭЖЬЭЖЫН"
+elapsed = "блэкӏащ"
+all_stopped = "къулыкъухэр псори увыӏащ"
+status_unavailable = "статус щыӏэкъым"
+
+[plurals]
+services_up.other = "къулыкъу мэлажьэ"
+services_stopped.other = "къулыкъу увыӏащ"
+containers.other = "контейнер {n}"
+
+[details]
+"stack inactive" = "стекыр лажьэкъым"
+"unit failed" = "юнит щыуагъэ"
+"unit missing" = "юнитыр щыӏэкъым"
+"unit inactive" = "юнитыр лажьэкъым"
+"container unhealthy" = "контейнерыр узыншэкъым"
+"container restarting" = "контейнер егъэжьэжын"
+"maintenance" = "зэгъэпэщыжын"
+"alerts unavailable" = "алертхэр щыӏэкъым"
+"pool errors" = "пул щыуагъэхэр"
+"source unavailable" = "къыхэхыпӏэр щыӏэкъым"
+"disk missing" = "дискыр щыӏэкъым"
+"SMART failed" = "SMART щыуагъэ"
+pool_prefix = "пул "
+
+[subjects]
+"failed jobs" = "къалэн щыуагъэхэр"

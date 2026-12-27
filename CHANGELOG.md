@@ -1,9 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Require Rust 1.101 for source builds and update the HTTP, graphics, TOML and serial port libraries.
+- Add 14 [Caucasus language options](README.md#languages) and embed fonts for Armenian, Georgian and extended Cyrillic.
+- Recognize hyphenated locales, handle Armenian zero counts and use the correct form for 101 in English.
+- Fit long startup and shutdown labels and show a red headline in the default alarm preview.
+- Adopt [MITNC-1.0](LICENSE) for the application and original project materials.
+  Earlier releases, the display driver and the fonts keep their existing licenses.
+
 ## v1.2.0 — 2026-12-27
 
 ### Added
-- Independent per-source worker threads and `[sources.<id>]` configuration (`enabled`, `interval_secs`, `required`, `grace_intervals`, `snapshot_timeout_secs`, `max_external`)
+- Independent source workers with `[sources.<id>]` settings (`enabled`, `interval_secs`, `required`) and shared `[sources]` limits (`grace_intervals`, `snapshot_timeout_secs`, `max_external`)
 - Configurable hwmon chip/label selectors (`[sources.hwmon]`), GPU device selector (`[sources.gpu] device`), and rotating page list / per-page durations (`[display] pages`, `[display.durations]`)
 - `[alarms]` takeover policy (`services`, `missing_disk`, `smart_failed`, `pool_unhealthy`, `pool_errors`, `flash = "title" | "full" | "off"`)
 - Multi-provider Docker CI classifiers (`[ci] providers = ["woodpecker", "gitea"]`) and configurable Prometheus queue PromQL (`[ci] queue_query`, `oldest_query`)

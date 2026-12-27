@@ -1,0 +1,115 @@
+# Azərbaycan dili üzrə panel interfeys sətirləri.
+
+name = "Azərbaycanca"
+plural_family = "none"
+
+[status]
+all_running = "HƏR ŞEY İŞLƏYİR"
+down = "İŞLƏMİR"
+problem = "PROBLEM"
+maintenance = "TEXNİKİ XİDMƏT"
+alerts = "xəbərdarlıq"
+alerts_unknown = "xəbərdarlıq ?"
+
+[units]
+second = "san"
+minute = "dəq"
+hour = "saat"
+day = "gün"
+watt = "W"
+rate = "MB/s"
+bytes = ["B", "KB", "MB", "GB", "TB", "PB"]
+
+[alarm]
+title = "QƏZA"
+missing = "yoxdur"
+smart_failed = "SMART XƏTASI"
+pool_errors = "hovuz xətaları"
+service_down = "işləmir"
+more = "və daha {n}"
+
+[home]
+load = "yük"
+free_ram = "BOŞ RAM"
+of = "/"
+idle = "sakit"
+max = "maks."
+paused = "fasilədə"
+read = "oxuma"
+write = "yazma"
+smart_test = "SMART testi"
+
+[problems]
+none = "problem yoxdur"
+alerts_word = "xəbərdarlıq"
+more_line = "daha {count} · {alerts} xəbərdarlıq"
+
+[ci]
+none = "yığım yoxdur"
+queue = "növbə"
+waiting = "gözləyir"
+more_running = "daha {n} işləyir"
+
+[hdd]
+disk = "disk"
+busy = "yük"
+read = "oxuma MB/s"
+write = "yazma MB/s"
+missing = "disk yoxdur"
+self_test = "test"
+none = "HDD tənzimlənməyib"
+
+[zfs]
+free_of = "boş"
+eta = "qalan"
+activity = "HDD aktivliyi, MB/s"
+datasets_idle = "datasetlər fəaliyyətsizdir"
+
+[temps]
+ram = "RAM"
+fan = "FAN"
+gone = "yoxdur"
+
+[load]
+memory = "YADDAŞ · boş"
+no_data = "məlumat yoxdur"
+
+[space]
+none = "bölmələr tənzimlənməyib"
+gone = "yoxdur"
+
+[external]
+none = "xarici metrikalar yoxdur"
+
+[phase]
+startup = "BAŞLATMA"
+uptime = "iş vaxtı"
+all_up = "bütün xidmətlər işləyir"
+shutdown = "SÖNDÜRMƏ"
+reboot = "YENİDƏN BAŞLATMA"
+elapsed = "keçdi"
+all_stopped = "bütün xidmətlər dayandırıldı"
+status_unavailable = "status əlçatan deyil"
+
+[plurals]
+services_up.other = "xidmət işləyir"
+services_stopped.other = "xidmət dayandırıldı"
+containers.other = "{n} konteyner"
+
+[details]
+"stack inactive" = "stek işləmir"
+"unit failed" = "unit xəta verdi"
+"unit missing" = "unit yoxdur"
+"unit inactive" = "unit aktiv deyil"
+"container unhealthy" = "konteyner nasazdır"
+"container restarting" = "konteyner yenidən başlayır"
+"maintenance" = "texniki xidmət"
+"alerts unavailable" = "xəbərdarlıqlar əlçatan deyil"
+"pool errors" = "hovuz xətaları"
+"source unavailable" = "mənbə əlçatan deyil"
+"disk missing" = "disk yoxdur"
+"SMART failed" = "SMART xətası"
+pool_prefix = "hovuz "
+
+[subjects]
+"failed jobs" = "uğursuz tapşırıqlar"

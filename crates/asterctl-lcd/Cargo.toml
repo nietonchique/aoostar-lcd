@@ -6,15 +6,15 @@ description = "AOOSTAR WTR MAX / GEM12+ PRO screen protocol"
 rust-version.workspace = true
 edition.workspace = true
 authors = ["Markus Zehnder"]
-license.workspace = true
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/zehnm/aoostar-rs"
 
 [dependencies]
-anyhow = "1.0.98"
-bytes = "1.10.1"
-image = { version = "0.25.6", default-features = false }
-log = "0.4.27"
-serialport = "4.7.3"
+anyhow = "1.0.105"
+bytes = "1.12.2"
+image = { version = "0.25.10", default-features = false }
+log = "0.4.35"
+serialport = "4.10.1"
 
 [lints]
 workspace = true

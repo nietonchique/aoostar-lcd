@@ -1,0 +1,118 @@
+# Ирон интерфейсы рӕнхъытӕ (Ossetian / Iron).
+
+name = "Ирон"
+plural_family = "en"
+
+[status]
+all_running = "АЛЦЫДӔР КУСЫ"
+down = "НӔ КУСЫ"
+problem = "ПРОБЛЕМӔ"
+maintenance = "ЦАЛЦӔГ"
+alerts = "сигналтӕ"
+alerts_unknown = "сигналтӕ ?"
+
+[units]
+second = "с"
+minute = "мин"
+hour = "сах"
+day = "бон"
+watt = "Вт"
+rate = "МБ/с"
+bytes = ["Б", "КБ", "МБ", "ГБ", "ТБ", "ПБ"]
+
+[alarm]
+title = "ФӔДИС"
+missing = "фесӕфт"
+smart_failed = "SMART рӕдыд"
+pool_errors = "пулы рӕдыдтӕ"
+service_down = "нӕ кусы"
+more = "ӕмӕ ноджы {n}"
+
+[home]
+load = "уӕз"
+free_ram = "УӔГЪД ОЗУ"
+of = "/"
+idle = "ӕнцад"
+max = "макс."
+paused = "паузӕ"
+read = "кӕсын"
+write = "фыссын"
+smart_test = "SMART тест"
+
+[problems]
+none = "проблемӕтӕ нӕй"
+alerts_word = "сигналтӕ"
+more_line = "ноджы {count} · сигналтӕ: {alerts}"
+
+[ci]
+none = "сборкӕтӕ нӕ цӕуынц"
+queue = "рад"
+waiting = "ӕнхъӕлмӕ кӕсы"
+more_running = "ноджы цӕуы {n}"
+
+[hdd]
+disk = "диск"
+busy = "уӕз"
+read = "кӕсын МБ/с"
+write = "фыссын МБ/с"
+missing = "диск нӕй"
+self_test = "тест"
+none = "HDD арӕзт нӕу"
+
+[zfs]
+free_of = "уӕгъд"
+eta = "ноджы"
+activity = "HDD-йы архайд, МБ/с"
+datasets_idle = "датасеттӕ ӕнцад сты"
+
+[temps]
+ram = "ОЗУ"
+fan = "ВЕНТ"
+gone = "нӕй"
+
+[load]
+memory = "МЫСӔН · уӕгъд"
+no_data = "рардтӕ нӕй"
+
+[space]
+none = "томтӕ арӕзт не сты"
+gone = "нӕй"
+
+[external]
+none = "ӕддаг метрикӕтӕ нӕй"
+
+[phase]
+startup = "СКУСЫН"
+uptime = "скусынӕй"
+all_up = "службӕтӕ кусынц"
+shutdown = "АИУ КӔНЫН"
+reboot = "НОГӔЙ СКУСЫН"
+elapsed = "ацыд"
+all_stopped = "ӕппӕт службӕтӕ урӕд сты"
+status_unavailable = "уавӕр бӕрӕг нӕу"
+
+[plurals]
+services_up.one = "службӕ кусы"
+services_up.other = "службӕйы кусы"
+services_stopped.one = "службӕ урӕд у"
+services_stopped.other = "службӕйы урӕд у"
+containers.one = "{n} контейнер"
+containers.other = "{n} контейнеры"
+
+[details]
+"stack inactive" = "стек нӕ кусы"
+"unit failed" = "юниты рӕдыд"
+"unit missing" = "юнит нӕй"
+"unit inactive" = "юнит актив нӕу"
+"container unhealthy" = "контейнер ӕнӕниз нӕу"
+"container restarting" = "контейнер ногӕй скусы"
+"maintenance" = "цалцӕг"
+"alerts unavailable" = "сигналтӕм бавналӕн нӕй"
+"pool errors" = "пулы рӕдыдтӕ"
+"source unavailable" = "равзӕрӕнмӕ бавналӕн нӕй"
+"disk missing" = "диск нӕй"
+"SMART failed" = "SMART рӕдыд"
+pool_prefix = "пул "
+
+[subjects]
+"failed jobs" = "куыстыты рӕдыд"

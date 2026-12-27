@@ -2,15 +2,15 @@
 
 [![CI](https://github.com/nietonchique/aoostar-lcd/actions/workflows/ci.yml/badge.svg)](https://github.com/nietonchique/aoostar-lcd/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/nietonchique/aoostar-lcd?sort=semver)](https://github.com/nietonchique/aoostar-lcd/releases)
-[![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue)](LICENSE-MIT)
+[![License](https://img.shields.io/badge/license-MITNC--1.0-blue)](LICENSE)
 [![AUR](https://img.shields.io/aur/version/aoostar-lcd-bin)](https://aur.archlinux.org/packages/aoostar-lcd-bin)
 
 
-Status panel for the AOOSTAR WTR MAX front LCD (960×376, USB serial).
+Linux status dashboard for the AOOSTAR WTR MAX front LCD (960×376, USB serial).
 
 ![rotation](docs/img/rotation.gif)
 
-One systemd service drives the display in 10 languages. The examples below
+One systemd service drives the display. The examples
 use simulated data, including Gitea Actions and Woodpecker jobs, UPS readings
 from a local JSON file, and a service outage.
 
@@ -20,14 +20,14 @@ from a local JSON file, and a service outage.
 | ![problems](docs/img/problems.png) | ![ci](docs/img/ci.png) | ![hdd](docs/img/hdd.png) | ![zfs](docs/img/zfs.png) |
 | ![External metrics](docs/img/external.png) | ![Temperatures](docs/img/temps.png) | ![Workloads](docs/img/load.png) | ![Space](docs/img/space.png) |
 
-## What you see
+## Features
 
-Choose the page order and timing in TOML. Contextual pages appear when
-relevant. Critical service or storage failures can trigger a full-screen
-**ALARM**. By default, only the title flashes. On boot a
-**STARTUP** page lists watched services that aren't up yet. On poweroff or
-reboot, an `ExecStopPost` hook draws **SHUTDOWN / REBOOT** progress until
-every watched service is down.
+- **Hardware sensors** — check CPU, RAM, NVIDIA GPU, fan speeds and drive temperatures on the LCD.
+- **ZFS and SMART** — spot missing drives, pool errors and failed self-tests. Follow scrubs and resilvers.
+- **Service health** — track systemd units, Docker containers and Grafana alerts. Critical failures take over the screen.
+- **CI pipelines** — see active Gitea Actions and Woodpecker jobs, queue depth and wait time.
+- **Custom metrics** — display UPS readings or alerts from a local JSON file.
+- **Display controls** — set page order and timing in TOML. Track boot and shutdown progress. USB reconnects automatically.
 
 ## Install
 
@@ -35,34 +35,50 @@ every watched service is down.
 curl -fsSL https://raw.githubusercontent.com/nietonchique/aoostar-lcd/main/packaging/install.sh | sudo sh
 ```
 
-The installer checks the download and uses a DEB, RPM or tarball. On Arch,
-update an existing pacman package through its package manager. For a fresh
-install, the script uses the tarball. Or build from source:
+The installer checks the SHA-256 digest of the latest stable x86_64 release.
+It uses a DEB on apt systems, an RPM on dnf systems and a tarball elsewhere.
+On Arch, update a pacman-owned installation through its package manager.
+
+For a manual build from source, install Rust 1.101 or later, `pkg-config`
+and the libudev development files, then run
 
 ```bash
 cargo build --locked --release -p aoostar-lcd
 sudo install -Dm755 target/release/aoostar-lcd /usr/local/bin/aoostar-lcd
-sudo install -Dm644 config.example.toml /etc/aoostar-lcd.toml   # edit it
 sudo install -Dm644 dist/aoostar-lcd.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now aoostar-lcd
+test -e /etc/aoostar-lcd.toml || sudo install -Dm644 config.example.toml /etc/aoostar-lcd.toml
+sudo systemctl daemon-reload
 ```
 
-Available as [`aoostar-lcd-bin`](https://aur.archlinux.org/packages/aoostar-lcd-bin) on AUR,
-plus `.deb` and `.rpm` on the [releases page](https://github.com/nietonchique/aoostar-lcd/releases).
+For either method, set `display.device` and choose your [sources](docs/data-sources.md)
+in `/etc/aoostar-lcd.toml` before starting the service.
+
+```sh
+sudo aoostar-lcd check --config /etc/aoostar-lcd.toml
+sudo systemctl enable --now aoostar-lcd
+```
 
 ## Languages
 
-`i18n/en.toml`, `ru.toml`, `uk.toml`, `pl.toml`, `de.toml`, `fr.toml`,
-`es.toml`, `tr.toml`, `zh.toml`, `ko.toml` — embedded in the binary.
-`[display] language = "auto"` (the default) picks from the system locale and
-falls back to English. Add or override any language by dropping a TOML file
-into `[display] i18n_dir` — no rebuild needed. CJK text renders via subset
-Noto Sans SC/KR fonts.
+Choose a `language` in `[display]`. The example uses `"en"`. Choose `"auto"`
+to follow the system locale with an English fallback. Set `i18n_dir` to load
+custom translations. See [all translation tables](i18n/).
+
+| Languages | Codes |
+|---|---|
+| English, German, French, Spanish, Polish, Russian, Ukrainian, Turkish, Chinese, Korean | `en` `de` `fr` `es` `pl` `ru` `uk` `tr` `zh` `ko` |
+| Georgian, Eastern Armenian, Azerbaijani, Ossetian (Iron) | `ka` `hy` `az` `os` |
+| Abkhaz, Adyghe, Kabardian | `ab` `ady` `kbd` |
+| Chechen, Ingush, Avar, Lezgian | `ce` `inh` `av` `lez` |
+| Kumyk, Karachay-Balkar, Nogai | `kum` `krc` `nog` |
+
+The 14 Caucasus translations in the last four rows are available in source
+builds after v1.2.0. Native-speaker corrections are welcome.
 
 ## Docs
 
+- **[Configuration](docs/configuration.md)** — settings and [example TOML](config.example.toml).
 - **[Data sources](docs/data-sources.md)** — inputs and refresh intervals.
-- **[Configuration](config.example.toml)** — annotated settings and examples.
 - **[Boot and power transitions](docs/boot-shutdown.md)** — why the unit is
   wired the way it is.
 - **[Release runbook](packaging/README.md)** — how to cut a version, tag,
@@ -91,5 +107,12 @@ measure the actual PNG output (ink symmetry, card spacing, meter insets).
 
 ## License
 
-MIT OR Apache-2.0. Roboto Condensed and Noto Sans subsets under SIL OFL.
-Serial protocol from [zehnm/aoostar-rs](https://github.com/zehnm/aoostar-rs).
+The application and original project materials are source-available under
+[MIT + NO CLAUDE 1.0](LICENSE). Section 2 excludes Anthropic and related
+parties and applies to redistributions. Releases through [v1.2.0](https://github.com/nietonchique/aoostar-lcd/releases/tag/v1.2.0)
+retain their original MIT or Apache-2.0 terms.
+
+- The `asterctl-lcd` driver by Markus Zehnder ([upstream](https://github.com/zehnm/aoostar-rs))
+  remains available under [MIT](crates/asterctl-lcd/LICENSE-MIT) or [Apache-2.0](crates/asterctl-lcd/LICENSE-APACHE).
+- Roboto Condensed and [Noto Sans fonts](crates/aoostar-lcd/fonts/OFL-Noto.txt)
+  retain the [SIL Open Font License 1.1](crates/aoostar-lcd/fonts/OFL.txt).

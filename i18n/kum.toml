@@ -1,0 +1,115 @@
+# Къумукъ тилдеги панель интерфейсини сатырлары.
+
+name = "Къумукъча"
+plural_family = "none"
+
+[status]
+all_running = "БАРЫ ДА ИШЛЕЙ"
+down = "ИШЛЕМЕЙ"
+problem = "ПРОБЛЕМА"
+maintenance = "ТЕХ. КЪАРАВ"
+alerts = "эсгертивлер"
+alerts_unknown = "эсгертивлер ?"
+
+[units]
+second = "с"
+minute = "мин"
+hour = "сагь"
+day = "г"
+watt = "Вт"
+rate = "МБ/с"
+bytes = ["Б", "КБ", "МБ", "ГБ", "ТБ", "ПБ"]
+
+[alarm]
+title = "АВАРИЯ"
+missing = "тас болгъан"
+smart_failed = "SMART хата"
+pool_errors = "пул хаталары"
+service_down = "ишлемей"
+more = "дагъы да {n}"
+
+[home]
+load = "юк"
+free_ram = "БОШ ОЗУ"
+of = "/"
+idle = "тынч"
+max = "макс."
+paused = "пауза"
+read = "охув"
+write = "языв"
+smart_test = "SMART сынав"
+
+[problems]
+none = "проблема ёкъ"
+alerts_word = "эсгертив"
+more_line = "дагъы {count} · эсгертив: {alerts}"
+
+[ci]
+none = "сборкалар ёкъ"
+queue = "гезик"
+waiting = "гёзлей"
+more_running = "дагъы {n} ишлей"
+
+[hdd]
+disk = "диск"
+busy = "юклев"
+read = "охув МБ/с"
+write = "языв МБ/с"
+missing = "диск ёкъ"
+self_test = "сынав"
+none = "HDD онгарылмагъан"
+
+[zfs]
+free_of = "бош"
+eta = "дагъы"
+activity = "HDD юклеви, МБ/с"
+datasets_idle = "датасетлер тынч"
+
+[temps]
+ram = "ОЗУ"
+fan = "ВЕНТ"
+gone = "ёкъ"
+
+[load]
+memory = "ЭС · бош"
+no_data = "маълумат ёкъ"
+
+[space]
+none = "томлар онгарылмагъан"
+gone = "ёкъ"
+
+[external]
+none = "тыш метрикалар ёкъ"
+
+[phase]
+startup = "БАШЛАВ"
+uptime = "башлангъанлы"
+all_up = "къуллукълар ишлей"
+shutdown = "СЁНДИРИВ"
+reboot = "ЯНГЫДАН БАШЛАВ"
+elapsed = "оьтдю"
+all_stopped = "бары къуллукъ токътагъан"
+status_unavailable = "гьал табулмай"
+
+[plurals]
+services_up.other = "къуллукъ ишлей"
+services_stopped.other = "къуллукъ токътагъан"
+containers.other = "{n} контейнер"
+
+[details]
+"stack inactive" = "стек ишлемей"
+"unit failed" = "юнит бузулгъан"
+"unit missing" = "юнит ёкъ"
+"unit inactive" = "юнит актив тюгюл"
+"container unhealthy" = "контейнер савсуз"
+"container restarting" = "контейнер янгыдан башлана"
+"maintenance" = "тех. къарав"
+"alerts unavailable" = "эсгертивлер табулмай"
+"pool errors" = "пул хаталары"
+"source unavailable" = "булакъ табулмай"
+"disk missing" = "диск ёкъ"
+"SMART failed" = "SMART хата"
+pool_prefix = "пул "
+
+[subjects]
+"failed jobs" = "ишлер хатасы"

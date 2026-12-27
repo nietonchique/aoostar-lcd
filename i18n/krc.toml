@@ -1,0 +1,115 @@
+# Къарачай-малкъар тилде панель интерфейсини тизгинлери.
+
+name = "Къарачай-малкъар"
+plural_family = "none"
+
+[status]
+all_running = "БАРЫ ДА ИШЛЕЙДИ"
+down = "ИШЛЕМЕЙДИ"
+problem = "ПРОБЛЕМА"
+maintenance = "ТЕХ. КЪАРАУ"
+alerts = "эсгертиуле"
+alerts_unknown = "эсгертиуле ?"
+
+[units]
+second = "с"
+minute = "мин"
+hour = "сагъ"
+day = "к"
+watt = "Вт"
+rate = "МБ/с"
+bytes = ["Б", "КБ", "МБ", "ГБ", "ТБ", "ПБ"]
+
+[alarm]
+title = "АВАРИЯ"
+missing = "тас болгъанды"
+smart_failed = "SMART халат"
+pool_errors = "пул халатла"
+service_down = "ишлемейди"
+more = "энтда {n}"
+
+[home]
+load = "джюк"
+free_ram = "БОШ ОЗУ"
+of = "/"
+idle = "шош"
+max = "макс."
+paused = "пауза"
+read = "окъуу"
+write = "джазыу"
+smart_test = "SMART сынау"
+
+[problems]
+none = "проблема джокъду"
+alerts_word = "эсгертиу"
+more_line = "энтда {count} · эсгертиу: {alerts}"
+
+[ci]
+none = "сборка джокъду"
+queue = "кёзюу"
+waiting = "сакълайды"
+more_running = "энтда {n} ишлейди"
+
+[hdd]
+disk = "диск"
+busy = "джюклеу"
+read = "окъуу МБ/с"
+write = "джазыу МБ/с"
+missing = "диск джокъду"
+self_test = "сынау"
+none = "HDD джарашдырылмагъанды"
+
+[zfs]
+free_of = "бош"
+eta = "энтда"
+activity = "HDD джюклеу, МБ/с"
+datasets_idle = "датасетле шошдула"
+
+[temps]
+ram = "ОЗУ"
+fan = "ВЕНТ"
+gone = "джокъду"
+
+[load]
+memory = "ЭС · бош"
+no_data = "билгиле джокъдула"
+
+[space]
+none = "томла джарашдырылмагъандыла"
+gone = "джокъду"
+
+[external]
+none = "тыш метрикала джокъдула"
+
+[phase]
+startup = "БАШЛАУ"
+uptime = "башланнганлы"
+all_up = "къуллукъла ишлейдиле"
+shutdown = "ЁЧЮЛТЮУ"
+reboot = "ДЖАНГЫДАН БАШЛАУ"
+elapsed = "ётдю"
+all_stopped = "бютеу къуллукъ тохтагъанды"
+status_unavailable = "болум табылынмайды"
+
+[plurals]
+services_up.other = "къуллукъ ишлейди"
+services_stopped.other = "къуллукъ тохтагъанды"
+containers.other = "{n} контейнер"
+
+[details]
+"stack inactive" = "стек ишлемейди"
+"unit failed" = "юнит бузулгъанды"
+"unit missing" = "юнит джокъду"
+"unit inactive" = "юнит актив тюлдю"
+"container unhealthy" = "контейнер саусузду"
+"container restarting" = "контейнер джангыдан башланады"
+"maintenance" = "тех. къарау"
+"alerts unavailable" = "эсгертиуле табылынмайла"
+"pool errors" = "пул халатла"
+"source unavailable" = "къайнакъ табылынмайды"
+"disk missing" = "диск джокъду"
+"SMART failed" = "SMART халат"
+pool_prefix = "пул "
+
+[subjects]
+"failed jobs" = "ишле халаты"

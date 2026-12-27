@@ -53,9 +53,8 @@ impl Fast {
             .ok()
             .and_then(|text| super::systemd::parse_uptime(&text))
             .map(|uptime| uptime as u64);
-        let mem = fs::read_to_string("/proc/meminfo")
-            .map(|text| host::parse_meminfo(&text))
-            .unwrap_or_default();
+        let mem =
+            fs::read_to_string("/proc/meminfo").map_or_default(|text| host::parse_meminfo(&text));
 
         let disks = if config.disks.is_empty() {
             Vec::new()

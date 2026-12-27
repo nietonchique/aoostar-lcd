@@ -23,72 +23,85 @@ impl Area {
     }
 }
 
-static MEDIUM: &[u8] = include_bytes!("../../fonts/RobotoCondensed-Medium.ttf");
-static BOLD: &[u8] = include_bytes!("../../fonts/RobotoCondensed-Bold.ttf");
-static SC_MEDIUM: &[u8] = include_bytes!("../../fonts/NotoSansSC-Medium.ttf");
-static SC_BOLD: &[u8] = include_bytes!("../../fonts/NotoSansSC-Bold.ttf");
-static KR_MEDIUM: &[u8] = include_bytes!("../../fonts/NotoSansKR-Medium.ttf");
-static KR_BOLD: &[u8] = include_bytes!("../../fonts/NotoSansKR-Bold.ttf");
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Weight {
     Medium,
     Bold,
 }
 
-struct Fonts {
+struct Family {
     medium: FontRef<'static>,
     bold: FontRef<'static>,
-    sc_medium: FontRef<'static>,
-    sc_bold: FontRef<'static>,
-    kr_medium: FontRef<'static>,
-    kr_bold: FontRef<'static>,
 }
-// The fonts are compiled in; `check_fonts` proves they parse.
-static FONTS: LazyLock<Fonts> = LazyLock::new(|| Fonts {
-    medium: FontRef::try_from_slice(MEDIUM).expect("embedded medium font parses"),
-    bold: FontRef::try_from_slice(BOLD).expect("embedded bold font parses"),
-    sc_medium: FontRef::try_from_slice(SC_MEDIUM).expect("embedded SC medium font parses"),
-    sc_bold: FontRef::try_from_slice(SC_BOLD).expect("embedded SC bold font parses"),
-    kr_medium: FontRef::try_from_slice(KR_MEDIUM).expect("embedded KR medium font parses"),
-    kr_bold: FontRef::try_from_slice(KR_BOLD).expect("embedded KR bold font parses"),
-});
-/// Fails if an embedded font cannot be parsed (used by `aoostar-lcd check`).
+
+impl Family {
+    fn load(medium: &'static [u8], bold: &'static [u8]) -> anyhow::Result<Self> {
+        Ok(Self {
+            medium: FontRef::try_from_slice(medium)?,
+            bold: FontRef::try_from_slice(bold)?,
+        })
+    }
+}
+
+struct Fonts {
+    default: Family,
+    cyrillic_supplement: Family,
+    chinese: Family,
+    korean: Family,
+    armenian: Family,
+    georgian: Family,
+}
+
+impl Fonts {
+    fn load() -> anyhow::Result<Self> {
+        Ok(Self {
+            default: Family::load(
+                include_bytes!("../../fonts/RobotoCondensed-Medium.ttf"),
+                include_bytes!("../../fonts/RobotoCondensed-Bold.ttf"),
+            )?,
+            cyrillic_supplement: Family::load(
+                include_bytes!("../../fonts/NotoSansCyrillicSupplement-Medium.ttf"),
+                include_bytes!("../../fonts/NotoSansCyrillicSupplement-Bold.ttf"),
+            )?,
+            chinese: Family::load(
+                include_bytes!("../../fonts/NotoSansSC-Medium.ttf"),
+                include_bytes!("../../fonts/NotoSansSC-Bold.ttf"),
+            )?,
+            korean: Family::load(
+                include_bytes!("../../fonts/NotoSansKR-Medium.ttf"),
+                include_bytes!("../../fonts/NotoSansKR-Bold.ttf"),
+            )?,
+            armenian: Family::load(
+                include_bytes!("../../fonts/NotoSansArmenian-Medium.ttf"),
+                include_bytes!("../../fonts/NotoSansArmenian-Bold.ttf"),
+            )?,
+            georgian: Family::load(
+                include_bytes!("../../fonts/NotoSansGeorgian-Medium.ttf"),
+                include_bytes!("../../fonts/NotoSansGeorgian-Bold.ttf"),
+            )?,
+        })
+    }
+}
+
+// ohmyrust:allow PROD_UNWRAP reason="All fonts are immutable include_bytes assets parsed by the glyph coverage test before release."
+static FONTS: LazyLock<Fonts> = LazyLock::new(|| Fonts::load().expect("embedded fonts parse"));
+
 pub fn check_fonts() -> anyhow::Result<()> {
-    FontRef::try_from_slice(MEDIUM)?;
-    FontRef::try_from_slice(BOLD)?;
-    FontRef::try_from_slice(SC_MEDIUM)?;
-    FontRef::try_from_slice(SC_BOLD)?;
-    FontRef::try_from_slice(KR_MEDIUM)?;
-    FontRef::try_from_slice(KR_BOLD)?;
-    Ok(())
+    Fonts::load().map(|_| ())
 }
 
-fn font(weight: Weight) -> &'static FontRef<'static> {
-    match weight {
-        Weight::Medium => &FONTS.medium,
-        Weight::Bold => &FONTS.bold,
-    }
-}
-
-/// The font that has a glyph for `ch`; CJK codepoints fall back to the
-/// subset Noto fonts, everything else to the default.
 fn font_for(weight: Weight, ch: char) -> &'static FontRef<'static> {
-    let c = ch as u32;
-    let is_cjk = (0x2E80..=0x9FFF).contains(&c)
-        || (0xAC00..=0xD7AF).contains(&c)
-        || (0xF900..=0xFAFF).contains(&c)
-        || (0x3000..=0x30FF).contains(&c)
-        || (0x1100..=0x11FF).contains(&c);
-    if !is_cjk {
-        return font(weight);
-    }
-    let is_korean = (0xAC00..=0xD7AF).contains(&c) || (0x1100..=0x11FF).contains(&c);
-    match (weight, is_korean) {
-        (Weight::Medium, true) => &FONTS.kr_medium,
-        (Weight::Bold, true) => &FONTS.kr_bold,
-        (Weight::Medium, false) => &FONTS.sc_medium,
-        (Weight::Bold, false) => &FONTS.sc_bold,
+    let family = match ch as u32 {
+        0x0514..=0x052F => &FONTS.cyrillic_supplement,
+        0x0530..=0x058F | 0xFB13..=0xFB17 => &FONTS.armenian,
+        0x10A0..=0x10FF | 0x1C90..=0x1CBF | 0x2D00..=0x2D2F => &FONTS.georgian,
+        0x1100..=0x11FF | 0xAC00..=0xD7AF => &FONTS.korean,
+        0x2E80..=0x9FFF | 0xF900..=0xFAFF => &FONTS.chinese,
+        _ => &FONTS.default,
+    };
+    match weight {
+        Weight::Medium => &family.medium,
+        Weight::Bold => &family.bold,
     }
 }
 
@@ -337,7 +350,7 @@ impl Canvas {
     }
 }
 
-/// Walks positioned glyphs for `text` with per-character CJK font fallback and
+/// Walks positioned glyphs for `text` with per-character font selection and
 /// same-font kerning. Returns total horizontal advance.
 fn layout_glyphs(
     style: Style,
@@ -414,10 +427,11 @@ mod tests {
     }
 
     #[test]
-    fn embedded_fonts_cover_cyrillic_and_degree_sign() {
+    fn panel_fonts_cover_regional_alphabets_and_symbols() {
         for weight in [Weight::Medium, Weight::Bold] {
-            for ch in "ПАМЯТЬ свободно ° … ·".chars() {
-                assert_ne!(font(weight).glyph_id(ch).0, 0, "{ch:?} missing");
+            for ch in "ПАМЯТЬ თავისუფალი Დ ԴԻՍԿ սկավառակ Ӕӕ Ӏӏ Ҧҧ Ԥԥ Ҩҩ Əə İı ° … ·".chars()
+            {
+                assert_ne!(font_for(weight, ch).glyph_id(ch).0, 0, "{ch:?} missing");
             }
         }
     }

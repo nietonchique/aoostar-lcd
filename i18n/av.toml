@@ -1,0 +1,115 @@
+# Авар мацӀалда панелалъул интерфейсалъул мухъал.
+
+name = "Авар мацӀ"
+plural_family = "none"
+
+[status]
+all_running = "КИНАБГО ХӀАЛТӀУЛА"
+down = "ХӀАЛТӀУЛАРО"
+problem = "ПРОБЛЕМА"
+maintenance = "ХЪУЛУХЪ ГЬАБИ"
+alerts = "лъазабиял"
+alerts_unknown = "лъазабиял ?"
+
+[units]
+second = "с"
+minute = "мин"
+hour = "сагӀ"
+day = "къо"
+watt = "Вт"
+rate = "МБ/с"
+bytes = ["Б", "КБ", "МБ", "ГБ", "ТБ", "ПБ"]
+
+[alarm]
+title = "АВАРИЯ"
+missing = "гьечӀо"
+smart_failed = "SMART гъалатӀ"
+pool_errors = "пулалъул гъалатӀал"
+service_down = "хӀалтӀуларо"
+more = "жеги {n}"
+
+[home]
+load = "нагр."
+free_ram = "ЭРКЕНАБ ОЗУ"
+of = "/"
+idle = "парахат"
+max = "макс."
+paused = "лъалхъи"
+read = "цӀали"
+write = "хъвай"
+smart_test = "SMART тест"
+
+[problems]
+none = "проблемаби гьечӀо"
+alerts_word = "лъазабиял"
+more_line = "жеги {count} · лъазабиял: {alerts}"
+
+[ci]
+none = "сборкаби гьечӀо"
+queue = "ирга"
+waiting = "балагьун"
+more_running = "жеги {n} унеб буго"
+
+[hdd]
+disk = "диск"
+busy = "нагр."
+read = "цӀали МБ/с"
+write = "хъвай МБ/с"
+missing = "диск гьечӀо"
+self_test = "тест"
+none = "HDD рекъезабун гьечӀо"
+
+[zfs]
+free_of = "эркен."
+eta = "хутӀана"
+activity = "HDD хӀалтӀи, МБ/с"
+datasets_idle = "датасетал парахат руго"
+
+[temps]
+ram = "ОЗУ"
+fan = "ВЕНТ"
+gone = "гьечӀо"
+
+[load]
+memory = "ПАМЯТЬ · эркен."
+no_data = "баянал гьечӀо"
+
+[space]
+none = "томал рекъезарун гьечӀо"
+gone = "гьечӀо"
+
+[external]
+none = "къватӀисел метрикаби гьечӀо"
+
+[phase]
+startup = "БИЧЧАЙ"
+uptime = "биччаралдаса"
+all_up = "хъулухъал хӀалтӀулел руго"
+shutdown = "КЪИНАБИ"
+reboot = "ЦӀИДАСАН БИЧЧАЙ"
+elapsed = "ана"
+all_stopped = "киналго хъулухъал чӀезаруна"
+status_unavailable = "статус щвечӀо"
+
+[plurals]
+services_up.other = "хъулухъ хӀалтӀула"
+services_stopped.other = "хъулухъ чӀезабуна"
+containers.other = "{n} контейнер"
+
+[details]
+"stack inactive" = "стек хӀалтӀуларо"
+"unit failed" = "юнит хвана"
+"unit missing" = "юнит гьечӀо"
+"unit inactive" = "юнит хӀалтӀуларо"
+"container unhealthy" = "контейнер сах гьечӀо"
+"container restarting" = "контейнер цӀидасан биччала"
+"maintenance" = "хъулухъ гьаби"
+"alerts unavailable" = "лъазабиял щвечӀо"
+"pool errors" = "пулалъул гъалатӀал"
+"source unavailable" = "ицц щвечӀо"
+"disk missing" = "диск гьечӀо"
+"SMART failed" = "SMART гъалатӀ"
+pool_prefix = "пул "
+
+[subjects]
+"failed jobs" = "хварал масъалаби"

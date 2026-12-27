@@ -26,6 +26,7 @@ mod zfs;
 pub mod docker;
 pub mod systemd;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
@@ -43,16 +44,57 @@ use health::{AlertsInput, Inputs};
 use sources::{Slots, SlowSource, Sources};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(3);
+const HTTP_BODY_LIMIT: u64 = 10 * 1024 * 1024;
 
 static HTTP_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
-    ureq::AgentBuilder::new()
-        .timeout(HTTP_TIMEOUT)
-        .redirects(0)
+    ureq::Agent::config_builder()
+        .timeout_global(Some(HTTP_TIMEOUT))
+        .max_redirects(0)
+        .proxy(None)
+        .http_status_as_error(true)
         .build()
+        .new_agent()
 });
 
 fn http_agent() -> &'static ureq::Agent {
     &HTTP_AGENT
+}
+
+fn read_http_body(response: ureq::http::Response<ureq::Body>) -> Result<String, ureq::Error> {
+    response
+        .into_body()
+        .into_with_config()
+        .limit(HTTP_BODY_LIMIT)
+        .read_to_string()
+}
+
+/// Returns a short, redacted description of an HTTP error safe for logs and
+/// the display (no URLs, headers, tokens, or raw response fragments).
+fn describe_http_error(error: &ureq::Error) -> Cow<'static, str> {
+    match error {
+        ureq::Error::StatusCode(code) => Cow::Owned(format!("HTTP {code}")),
+        ureq::Error::Timeout(_) => Cow::Borrowed("timeout"),
+        ureq::Error::HostNotFound => Cow::Borrowed("dns failed"),
+        ureq::Error::ConnectionFailed => Cow::Borrowed("connection failed"),
+        ureq::Error::Io(io_err) => Cow::Owned(io_err.kind().to_string()),
+        ureq::Error::Tls(_) | ureq::Error::Pem(_) | ureq::Error::Rustls(_) => {
+            Cow::Borrowed("tls error")
+        }
+        ureq::Error::Protocol(_) => Cow::Borrowed("protocol error"),
+        ureq::Error::Http(_) => Cow::Borrowed("invalid request"),
+        ureq::Error::BadUri(_) => Cow::Borrowed("invalid url"),
+        ureq::Error::BodyExceedsLimit(_) => Cow::Borrowed("response too large"),
+        ureq::Error::LargeResponseHeader(_, _) => Cow::Borrowed("response header too large"),
+        ureq::Error::TooManyRedirects => Cow::Borrowed("too many redirects"),
+        ureq::Error::RedirectFailed => Cow::Borrowed("redirect failed"),
+        ureq::Error::InvalidProxyUrl | ureq::Error::ConnectProxyFailed(_) => {
+            Cow::Borrowed("proxy error")
+        }
+        ureq::Error::RequireHttpsOnly(_) | ureq::Error::TlsRequired => {
+            Cow::Borrowed("https required")
+        }
+        _ => Cow::Borrowed("transport error"),
+    }
 }
 
 fn lock(slots: &Mutex<Slots>) -> MutexGuard<'_, Slots> {
@@ -368,22 +410,20 @@ fn assemble(config: &Config, sample: Sample, slots: &Slots) -> Snapshot {
         |list| cgroups::top(list, docker.map_or(&no_names, |d| &d.names)),
     );
 
-    let services = systemd
-        .map(|state| {
-            let mut services: Vec<ServiceStatus> = state
-                .stacks
-                .iter()
-                .chain(state.units.iter())
-                .map(|unit| ServiceStatus {
-                    subject: unit.subject.clone(),
-                    active: unit.is_active(),
-                })
-                .collect();
-            // Deterministic order: the rotation compares plans every tick.
-            services.sort_by(|a, b| a.subject.cmp(&b.subject));
-            services
-        })
-        .unwrap_or_default();
+    let services = systemd.map_or_default(|state| {
+        let mut services: Vec<ServiceStatus> = state
+            .stacks
+            .iter()
+            .chain(state.units.iter())
+            .map(|unit| ServiceStatus {
+                subject: unit.subject.clone(),
+                active: unit.is_active(),
+            })
+            .collect();
+        // Deterministic order: the rotation compares plans every tick.
+        services.sort_by(|a, b| a.subject.cmp(&b.subject));
+        services
+    });
 
     Snapshot {
         taken_at: now_unix,
@@ -409,7 +449,7 @@ fn assemble(config: &Config, sample: Sample, slots: &Slots) -> Snapshot {
         services,
         ci: Ci {
             available: docker.is_some(),
-            running: docker.map(|d| d.pipelines.clone()).unwrap_or_default(),
+            running: docker.map_or_default(|d| d.pipelines.clone()),
             queued: queue.and_then(|q| q.queued),
             oldest_queued_secs: queue.and_then(|q| q.oldest_secs),
         },
@@ -514,5 +554,33 @@ mod tests {
         drop(collector);
         assert!(drop_start.elapsed() < Duration::from_millis(200));
         let _ = tx.send(());
+    }
+
+    #[test]
+    fn describe_http_error_redacts_urls_and_formats_status() {
+        assert_eq!(
+            describe_http_error(&ureq::Error::StatusCode(502)),
+            "HTTP 502"
+        );
+        assert_eq!(
+            describe_http_error(&ureq::Error::Timeout(ureq::Timeout::Global)),
+            "timeout"
+        );
+        assert_eq!(
+            describe_http_error(&ureq::Error::BodyExceedsLimit(HTTP_BODY_LIMIT)),
+            "response too large"
+        );
+
+        let bad_uri = describe_http_error(&ureq::Error::BadUri(
+            "https://user:secret@internal.host/token".to_owned(),
+        ));
+        assert_eq!(bad_uri, "invalid url");
+        assert!(!bad_uri.contains("secret"));
+
+        let https_only = describe_http_error(&ureq::Error::RequireHttpsOnly(
+            "http://internal.host/secret".to_owned(),
+        ));
+        assert_eq!(https_only, "https required");
+        assert!(!https_only.contains("secret"));
     }
 }

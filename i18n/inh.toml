@@ -1,0 +1,116 @@
+# ГӀалгӀай меттала панела интерфейса мугӀараш.
+
+name = "ГӀалгӀай"
+# Таьрахьдешашца цӀердош цхьоален таьрахье латтандаь, "none" леладу.
+plural_family = "none"
+
+[status]
+all_running = "ШЕДАР БОЛХ БЕШ ДА"
+down = "БОЛХ ЦА БУ"
+problem = "ПРОБЛЕМА"
+maintenance = "ТЕХ. БЕЛХАШ"
+alerts = "хоамаш"
+alerts_unknown = "хоамаш ?"
+
+[units]
+second = "с"
+minute = "мин"
+hour = "сахь"
+day = "д"
+watt = "Вт"
+rate = "МБ/с"
+bytes = ["Б", "КБ", "МБ", "ГБ", "ТБ", "ПБ"]
+
+[alarm]
+title = "АВАРИ"
+missing = "дайна"
+smart_failed = "SMART гӀалат"
+pool_errors = "пула гӀалаташ"
+service_down = "болх ца бу"
+more = "кхы а {n}"
+
+[home]
+load = "нагр."
+free_ram = "МУКЪА ОЗУ"
+of = "/"
+idle = "тийна"
+max = "макс."
+paused = "пауза"
+read = "дешар"
+write = "яздар"
+smart_test = "SMART тест"
+
+[problems]
+none = "проблемаш яц"
+alerts_word = "хоам"
+more_line = "кхы {count} · хоам: {alerts}"
+
+[ci]
+none = "сборкаш яц"
+queue = "аргӀа"
+waiting = "хьеж"
+more_running = "кхы {n} болх беш"
+
+[hdd]
+disk = "диск"
+busy = "нагрузка"
+read = "дешар МБ/с"
+write = "яздар МБ/с"
+missing = "диск дац"
+self_test = "тест"
+none = "HDD оттадаь дац"
+
+[zfs]
+free_of = "мукъа"
+eta = "дисад"
+activity = "HDD хьинарал, МБ/с"
+datasets_idle = "датасеташ тийна я"
+
+[temps]
+ram = "ОЗУ"
+fan = "ВЕНТ"
+gone = "дац"
+
+[load]
+memory = "ОЗУ · мукъа"
+no_data = "дарий дац"
+
+[space]
+none = "томаш оттадаь дац"
+gone = "дац"
+
+[external]
+none = "арара метрикаш яц"
+
+[phase]
+startup = "ХЬАЛСАГАР"
+uptime = "хьалсега"
+all_up = "сервисаш болх беш я"
+shutdown = "ДӀАДОАДАР"
+reboot = "ЮХАХЬАЛСАГАР"
+elapsed = "дӀадаьннад"
+all_stopped = "еррига сервисаш соцаяьй"
+status_unavailable = "статус тӀакхоачача яц"
+
+[plurals]
+services_up.other = "сервис болх беш я"
+services_stopped.other = "сервис соцаяьй"
+containers.other = "{n} контейнер"
+
+[details]
+"stack inactive" = "стек хьалсега яц"
+"unit failed" = "юнита гӀалат"
+"unit missing" = "юнит яц"
+"unit inactive" = "юнит хьинаре яц"
+"container unhealthy" = "контейнер нийса яц"
+"container restarting" = "контейнер юхахьалсагаш я"
+"maintenance" = "тех. белхаш"
+"alerts unavailable" = "хоамаш тӀакхоачача дац"
+"pool errors" = "пула гӀалаташ"
+"source unavailable" = "хьаст тӀакхоачача бац"
+"disk missing" = "диск дац"
+"SMART failed" = "SMART гӀалат"
+pool_prefix = "пул "
+
+[subjects]
+"failed jobs" = "гӀалат дола белхаш"

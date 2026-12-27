@@ -45,19 +45,19 @@ fn to_count(value: f64) -> u32 {
 fn query(base_url: &str, expression: &str) -> anyhow::Result<Option<f64>> {
     let url = format!("{}/api/v1/query", base_url.trim_end_matches('/'));
     let response = super::http_agent()
-        .get(&url)
+        .get(url)
         .query("query", expression)
         .call()
-        .map_err(|error| match error {
-            ureq::Error::Status(code, _) => anyhow!("prometheus HTTP {code}"),
-            ureq::Error::Transport(transport) => anyhow!("prometheus {}", transport.kind()),
-        })?;
-    if response.status() != 200 {
-        anyhow::bail!("prometheus HTTP {}", response.status());
+        .map_err(|error| anyhow!("prometheus {}", super::describe_http_error(&error)))?;
+    if response.status() != ureq::http::StatusCode::OK {
+        anyhow::bail!("prometheus HTTP {}", response.status().as_u16());
     }
-    let body = response
-        .into_string()
-        .context("reading prometheus response")?;
+    let body = super::read_http_body(response).map_err(|error| {
+        anyhow!(
+            "reading prometheus response: {}",
+            super::describe_http_error(&error)
+        )
+    })?;
     parse_scalar(&body)
 }
 
@@ -139,7 +139,7 @@ mod tests {
                     r#"{"status":"success","data":{"result":[{"value":[1,"4"]}]}}"#
                 };
                 let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 stream.write_all(resp.as_bytes()).unwrap();
@@ -159,6 +159,27 @@ mod tests {
         let seen = server.join().unwrap();
         assert!(seen[0].contains("custom_queued"));
         assert!(seen[1].contains("custom_oldest"));
+
+        // 500 error -> redacted HTTP status, no query leak.
+        let err_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let err_addr = err_listener.local_addr().unwrap();
+        let err_server = thread::spawn(move || {
+            let (mut stream, _) = err_listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(
+                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        });
+        let http_err_cfg = CiConfig {
+            prometheus_url: Some(format!("http://{err_addr}")),
+            queue_query: Some("sum(secret_metric)".into()),
+            ..CiConfig::default()
+        };
+        let http_err = fetch(&http_err_cfg).unwrap_err().to_string();
+        assert_eq!(http_err, "prometheus HTTP 500");
+        assert!(!http_err.contains("secret_metric"));
+        err_server.join().unwrap();
 
         // Closed port -> error.
         let err_cfg = CiConfig {

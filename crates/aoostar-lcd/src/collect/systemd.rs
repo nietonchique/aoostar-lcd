@@ -150,15 +150,12 @@ pub fn parse_show(text: &str) -> Vec<Shown> {
         let Some(unit) = properties.get("Id").filter(|id| !id.is_empty()) else {
             continue;
         };
-        let names = properties
-            .get("Names")
-            .map(|list| {
-                list.split_whitespace()
-                    .filter(|n| !n.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let names = properties.get("Names").map_or_default(|list| {
+            list.split_whitespace()
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned)
+                .collect()
+        });
         let unit_file_state = properties
             .get("UnitFileState")
             .copied()
@@ -554,14 +551,12 @@ pub fn read(config: &ServicesConfig, deadline: Option<Instant>) -> anyhow::Resul
 }
 
 fn read_maintenance(config: &ServicesConfig) -> HashSet<String> {
-    fs::read_dir(&config.maintenance_dir)
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default()
+    fs::read_dir(&config.maintenance_dir).map_or_default(|entries| {
+        entries
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect()
+    })
 }
 
 /// System power state the stop jobs in `systemctl list-jobs` belong to.

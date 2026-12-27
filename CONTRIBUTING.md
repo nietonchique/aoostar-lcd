@@ -1,6 +1,7 @@
 # Contributing
 
-Thanks for considering a contribution!
+See the [license overview](README.md#license) for the terms that apply to
+the application, driver and fonts.
 
 ## Adding a translation
 
@@ -13,9 +14,8 @@ cp i18n/en.toml i18n/xx.toml   # xx = your ISO 639-1 code
 
 Key points:
 
-- `plural_family` picks the plural rule: `"en"` (one/other), `"ru"` (Slavic
-  one/few/many), `"none"` (CJK — every count uses "other"). If your language
-  needs a different rule, open an issue and we'll add it.
+- Use `plural_family = "en"` for singular at 1, `"hy"` for singular at 0 and 1,
+  `"ru"` for one/few/many or `"none"` to use `other` for every count.
 - `[details]` and `[subjects]` are optional: collector messages pass through
   in English when a key is missing.
 - Missing UI keys fall back to English — a partial translation is still
@@ -24,11 +24,14 @@ Key points:
   the existing subsets will show as tofu until the fonts are regenerated
   (`fonttools varLib.instancer` + `subset`, see `crates/aoostar-lcd/fonts/`).
 
-Test it:
+To preview a translation before rebuilding, point `i18n_dir` at your local tables.
+Replace `xx` with the language code.
 
 ```bash
+profile=$(mktemp)
+printf '[display]\ndevice = "/dev/null"\nlanguage = "xx"\ni18n_dir = "%s/i18n"\n' "$PWD" > "$profile"
 cargo run -p aoostar-lcd -- preview \
-  --config config.example.toml \
+  --config "$profile" \
   --fixture crates/aoostar-lcd/fixtures/busy.json \
   --out-dir /tmp/lcd
 ```

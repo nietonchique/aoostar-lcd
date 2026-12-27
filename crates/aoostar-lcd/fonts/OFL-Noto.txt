@@ -1,3 +1,11 @@
+Noto Sans 2.015 (Medium and Bold, subset U+0514..U+052F)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
+Noto Sans Armenian 2.008 (Medium and Bold)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/armenian)
+Noto Sans Georgian 2.005 (Medium and Bold)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/georgian)
+These fonts and the subsets below use SIL OFL 1.1. See OFL.txt for the terms.
+
 Noto Sans SC and Noto Sans KR subsets
 SIL Open Font License 1.1 — https://openfontlicense.org
 Source: https://github.com/google/fonts (ofl/notosanssc, ofl/notosanskr)

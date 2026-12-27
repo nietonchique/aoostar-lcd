@@ -63,7 +63,9 @@ jobs:
           install -m644 config.example.toml "out/${dir}/"
           install -m644 packaging/systemd/aoostar-lcd.service "out/${dir}/"
           install -m644 README.md "out/${dir}/"
-          install -m644 LICENSE-MIT LICENSE-APACHE "out/${dir}/"
+          install -m644 LICENSE "out/${dir}/"
+          install -Dm644 -t "out/${dir}/asterctl-lcd" crates/asterctl-lcd/LICENSE-{MIT,APACHE}
+          install -Dm644 -t "out/${dir}/fonts" crates/aoostar-lcd/fonts/OFL{,-Noto}.txt
           tar -C out -czf "out/${dir}.tar.gz" "${dir}"
           rm -rf "out/${dir}"
 
