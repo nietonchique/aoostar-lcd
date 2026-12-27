@@ -10,11 +10,6 @@ use serde::Deserialize;
 /// Permanent dashboard pages: at least one must appear in a custom `[display] pages` list.
 pub const PERMANENT_PAGE_SLUGS: &[&str] = &["home", "temps", "load", "space"];
 
-/// Valid normal rotating page slugs (excludes full-screen takeovers `alarm` and `startup`).
-pub const NORMAL_PAGE_SLUGS: &[&str] = &[
-    "home", "problems", "ci", "hdd", "zfs", "temps", "load", "space", "external",
-];
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DisplayConfig {
@@ -124,11 +119,8 @@ fn validate_normal_slug(field: &str, slug: &str) -> anyhow::Result<()> {
     if matches!(slug, "alarm" | "startup") {
         bail!("{field}: takeover page {slug:?} cannot be configured in rotation");
     }
-    if !NORMAL_PAGE_SLUGS.contains(&slug) {
-        bail!(
-            "{field}: unknown page {slug:?} (expected one of {})",
-            NORMAL_PAGE_SLUGS.join(", ")
-        );
+    if crate::render::Page::from_slug(slug).is_none() {
+        bail!("{field}: unknown page {slug:?}");
     }
     Ok(())
 }

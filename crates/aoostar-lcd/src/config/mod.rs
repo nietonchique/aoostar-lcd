@@ -2,6 +2,7 @@
 
 pub mod display;
 pub mod policy;
+pub mod proxmox;
 pub mod sources;
 
 use std::collections::HashSet;
@@ -41,6 +42,7 @@ pub struct Config {
     pub alarms: AlarmsConfig,
     #[serde(default)]
     pub ci: CiConfig,
+    pub proxmox: Option<proxmox::ProxmoxConfig>,
     #[serde(default)]
     pub sources: SourcesConfig,
     /// Optional local JSON files providing extra metrics and alerts.
@@ -188,6 +190,9 @@ impl Config {
             alerts.validate()?;
         }
         self.ci.validate()?;
+        if let Some(api) = &self.proxmox {
+            api.validate(self.sources.grace_intervals)?;
+        }
         if self.zfs.as_ref().is_some_and(|zfs| zfs.pools.is_empty()) {
             bail!("zfs.pools must name at least one pool");
         }

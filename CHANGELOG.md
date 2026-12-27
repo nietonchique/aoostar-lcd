@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## v1.3.0 — 2026-12-27
+
+### Proxmox VE and Backup Server
+
+- See running VM and LXC counts, busiest guests, datastore capacity, active tasks, recent backups and cluster quorum on the LCD.
+- Monitor required guests across migrations. Get a warning when a backup fails or the latest successful backup is too old.
+- Download `proxmox.sh` and the Debian package from this release for automatic host and display detection. See the [setup guide](https://github.com/nietonchique/aoostar-lcd/blob/v1.3.0/docs/proxmox.md) for read-only access and configuration.
+- Existing Linux installations keep their configuration. Proxmox polling starts only when configured.
+
+### Languages and source builds
 
 - Require Rust 1.101 for source builds and update the HTTP, graphics, TOML and serial port libraries.
 - Add 14 [Caucasus language options](README.md#languages) and embed fonts for Armenian, Georgian and extended Cyrillic.

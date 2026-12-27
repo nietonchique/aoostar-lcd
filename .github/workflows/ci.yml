@@ -42,6 +42,8 @@ jobs:
           diff -u <(sed 's|/usr/local/bin/aoostar-lcd|/usr/bin/aoostar-lcd|g' dist/aoostar-lcd.service) packaging/systemd/aoostar-lcd.service
       - name: Check installer default repository matches workspace manifest
         run: packaging/check-installer.sh
+      - name: Check Proxmox host installer
+        run: packaging/check-proxmox.sh
 
   deny:
     name: cargo-deny (licenses + advisories)

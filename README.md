@@ -25,6 +25,7 @@ from a local JSON file, and a service outage.
 - **Hardware sensors** — check CPU, RAM, NVIDIA GPU, fan speeds and drive temperatures on the LCD.
 - **ZFS and SMART** — spot missing drives, pool errors and failed self-tests. Follow scrubs and resilvers.
 - **Service health** — track systemd units, Docker containers and Grafana alerts. Critical failures take over the screen.
+- **[Proxmox VE and Backup Server](docs/proxmox.md)** — monitor VMs, LXC containers, storage, backup jobs and cluster quorum.
 - **CI pipelines** — see active Gitea Actions and Woodpecker jobs, queue depth and wait time.
 - **Custom metrics** — display UPS readings or alerts from a local JSON file.
 - **Display controls** — set page order and timing in TOML. Track boot and shutdown progress. USB reconnects automatically.
@@ -86,7 +87,7 @@ builds after v1.2.0. Native-speaker corrections are welcome.
 
 ## CLI
 
-`run` drives the panel · `check` validates config without touching it ·
+`run` drives the panel · `check` validates settings and queries configured sources without writing to the LCD ·
 `snapshot` prints JSON · `preview` renders pages to PNG from a fixture ·
 `shutdown` tracks poweroff/reboot progress · `off` blanks the panel.
 

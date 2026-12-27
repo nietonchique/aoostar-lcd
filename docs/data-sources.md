@@ -11,6 +11,7 @@ The panel samples `/proc` and NVMe temperatures on each tick. Other sources poll
 | `systemd` | 5 s | Unit state, failures and maintenance markers |
 | `docker` | 5 s | Container health and running CI jobs |
 | `gpu` | 5 s | First NVIDIA GPU or `device` by index, UUID or PCI bus ID |
+| [`proxmox`](proxmox.md) | 10 s | VE guests and storage or PBS datastores. Tasks poll every 10 s and VE cluster status every 15 s, each with a separate expiry time. |
 | `alerts` | 15 s | Grafana alerts using a token from `alerts.token_file` |
 | `pools` | 30 s | `zpool` health, errors, capacity and scans |
 | `queue` | 30 s | Prometheus queue queries |

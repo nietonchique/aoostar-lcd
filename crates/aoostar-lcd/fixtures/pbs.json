@@ -1,0 +1,71 @@
+{
+  "taken_at": 1792740000,
+  "host": {
+    "cpu_percent": 23.4,
+    "cpu_temp_c": 54,
+    "mem_total": 68719476736,
+    "mem_available": 27487790694,
+    "uptime_secs": 284472
+  },
+  "proxmox": {
+    "kind": "pbs",
+    "node": "pbs01",
+    "resources": {
+      "storage": [
+        {
+          "name": "primary",
+          "node": "pbs01",
+          "backend": "datastore",
+          "available": true,
+          "used": 4680000000000,
+          "total": 15000000000000
+        },
+        {
+          "name": "replica",
+          "node": "pbs01",
+          "backend": "datastore",
+          "available": true,
+          "used": 8700000000000,
+          "total": 12000000000000
+        }
+      ]
+    },
+    "tasks": {
+      "active": [
+        {
+          "kind": "verify",
+          "target": "primary",
+          "started_at": 1792739585
+        },
+        {
+          "kind": "sync",
+          "target": "replica",
+          "started_at": 1792738065
+        }
+      ],
+      "recent": [
+        {
+          "kind": "backup",
+          "target": "primary:vm/101",
+          "started_at": 1792738800,
+          "ended_at": 1792739030,
+          "result": "ok"
+        },
+        {
+          "kind": "prune",
+          "target": "primary",
+          "started_at": 1792738390,
+          "ended_at": 1792738620,
+          "result": "ok"
+        },
+        {
+          "kind": "gc",
+          "target": "replica",
+          "started_at": 1792730500,
+          "ended_at": 1792730730,
+          "result": "ok"
+        }
+      ]
+    }
+  }
+}

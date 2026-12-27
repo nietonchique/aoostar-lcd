@@ -29,10 +29,11 @@ pub enum SourceId {
     Volumes,
     Datasets,
     Cgroups,
+    Proxmox,
 }
 
 impl SourceId {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Docker,
         Self::Systemd,
         Self::Gpu,
@@ -44,6 +45,7 @@ impl SourceId {
         Self::Volumes,
         Self::Datasets,
         Self::Cgroups,
+        Self::Proxmox,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -59,6 +61,7 @@ impl SourceId {
             Self::Volumes => "volumes",
             Self::Datasets => "datasets",
             Self::Cgroups => "cgroups",
+            Self::Proxmox => "proxmox",
         }
     }
 
@@ -70,11 +73,12 @@ impl SourceId {
             Self::Smart => 60,
             Self::Hwmon | Self::Volumes | Self::Datasets => 1,
             Self::Cgroups => 2,
+            Self::Proxmox => 10,
         }
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SourceToggle {
     pub enabled: Option<bool>,
@@ -128,6 +132,7 @@ pub struct SourcesConfig {
     pub volumes: SourceToggle,
     pub datasets: SourceToggle,
     pub cgroups: SourceToggle,
+    pub proxmox: SourceToggle,
 }
 
 impl Default for SourcesConfig {
@@ -147,68 +152,47 @@ impl Default for SourcesConfig {
             volumes: SourceToggle::default(),
             datasets: SourceToggle::default(),
             cgroups: SourceToggle::default(),
+            proxmox: SourceToggle::default(),
         }
     }
 }
 
 impl SourcesConfig {
-    pub fn raw_enabled(&self, id: SourceId) -> Option<bool> {
+    fn schedule(&self, id: SourceId) -> SourceToggle {
         match id {
-            SourceId::Docker => self.docker.enabled,
-            SourceId::Systemd => self.systemd.enabled,
-            SourceId::Gpu => self.gpu.enabled,
-            SourceId::Alerts => self.alerts.enabled,
-            SourceId::Pools => self.pools.enabled,
-            SourceId::Queue => self.queue.enabled,
-            SourceId::Smart => self.smart.enabled,
-            SourceId::Hwmon => self.hwmon.enabled,
-            SourceId::Volumes => self.volumes.enabled,
-            SourceId::Datasets => self.datasets.enabled,
-            SourceId::Cgroups => self.cgroups.enabled,
-        }
-    }
-
-    pub fn raw_interval_secs(&self, id: SourceId) -> Option<u64> {
-        match id {
-            SourceId::Docker => self.docker.interval_secs,
-            SourceId::Systemd => self.systemd.interval_secs,
-            SourceId::Gpu => self.gpu.interval_secs,
-            SourceId::Alerts => self.alerts.interval_secs,
-            SourceId::Pools => self.pools.interval_secs,
-            SourceId::Queue => self.queue.interval_secs,
-            SourceId::Smart => self.smart.interval_secs,
-            SourceId::Hwmon => self.hwmon.interval_secs,
-            SourceId::Volumes => self.volumes.interval_secs,
-            SourceId::Datasets => self.datasets.interval_secs,
-            SourceId::Cgroups => self.cgroups.interval_secs,
-        }
-    }
-
-    pub fn raw_required(&self, id: SourceId) -> Option<bool> {
-        match id {
-            SourceId::Docker => self.docker.required,
-            SourceId::Systemd => self.systemd.required,
-            SourceId::Gpu => self.gpu.required,
-            SourceId::Alerts => self.alerts.required,
-            SourceId::Pools => self.pools.required,
-            SourceId::Queue => self.queue.required,
-            SourceId::Smart => self.smart.required,
-            SourceId::Hwmon => self.hwmon.required,
-            SourceId::Volumes => self.volumes.required,
-            SourceId::Datasets => self.datasets.required,
-            SourceId::Cgroups => self.cgroups.required,
+            SourceId::Docker => self.docker,
+            SourceId::Systemd => self.systemd,
+            SourceId::Gpu => SourceToggle {
+                enabled: self.gpu.enabled,
+                required: self.gpu.required,
+                interval_secs: self.gpu.interval_secs,
+            },
+            SourceId::Alerts => self.alerts,
+            SourceId::Pools => self.pools,
+            SourceId::Queue => self.queue,
+            SourceId::Smart => self.smart,
+            SourceId::Hwmon => SourceToggle {
+                enabled: self.hwmon.enabled,
+                required: self.hwmon.required,
+                interval_secs: self.hwmon.interval_secs,
+            },
+            SourceId::Volumes => self.volumes,
+            SourceId::Datasets => self.datasets,
+            SourceId::Cgroups => self.cgroups,
+            SourceId::Proxmox => self.proxmox,
         }
     }
 
     pub fn interval(&self, id: SourceId) -> Duration {
         Duration::from_secs(
-            self.raw_interval_secs(id)
+            self.schedule(id)
+                .interval_secs
                 .unwrap_or_else(|| id.default_interval_secs()),
         )
     }
 
     pub fn is_enabled(&self, id: SourceId, config: &Config) -> bool {
-        if let Some(enabled) = self.raw_enabled(id) {
+        if let Some(enabled) = self.schedule(id).enabled {
             return enabled;
         }
         match id {
@@ -217,6 +201,7 @@ impl SourcesConfig {
             | SourceId::Gpu
             | SourceId::Hwmon
             | SourceId::Cgroups => true,
+            SourceId::Proxmox => config.proxmox.is_some(),
             SourceId::Alerts => config.alerts.is_some(),
             SourceId::Pools | SourceId::Datasets => config.zfs.is_some(),
             SourceId::Queue => config.ci.prometheus_url.is_some() && config.ci.has_queue_query(),
@@ -226,10 +211,11 @@ impl SourcesConfig {
     }
 
     pub fn is_required(&self, id: SourceId, config: &Config) -> bool {
-        if let Some(required) = self.raw_required(id) {
+        let schedule = self.schedule(id);
+        if let Some(required) = schedule.required {
             return required;
         }
-        if self.raw_enabled(id) == Some(true) {
+        if schedule.enabled == Some(true) {
             return true;
         }
         match id {
@@ -248,6 +234,7 @@ impl SourcesConfig {
                     || self.hwmon.fan_chips.is_some()
             }
             SourceId::Docker | SourceId::Cgroups => false,
+            SourceId::Proxmox => config.proxmox.is_some(),
         }
     }
 
@@ -262,9 +249,7 @@ impl SourcesConfig {
             bail!("sources.max_external must be positive");
         }
         for id in SourceId::ALL {
-            let secs = self
-                .raw_interval_secs(id)
-                .unwrap_or_else(|| id.default_interval_secs());
+            let secs = self.interval(id).as_secs();
             if secs == 0 {
                 bail!("sources.{}.interval_secs must be positive", id.as_str());
             }
@@ -277,6 +262,9 @@ impl SourcesConfig {
                     id.as_str()
                 );
             }
+        }
+        if self.proxmox.enabled == Some(true) && config.proxmox.is_none() {
+            bail!("sources.proxmox.enabled = true requires a [proxmox] section");
         }
         if self.alerts.enabled == Some(true) && config.alerts.is_none() {
             bail!("sources.alerts.enabled = true requires an [alerts] section");

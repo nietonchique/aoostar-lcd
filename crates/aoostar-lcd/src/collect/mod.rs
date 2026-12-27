@@ -12,11 +12,13 @@ mod cgroups;
 mod disks;
 mod external;
 mod fast;
+mod file;
 mod gpu;
 mod health;
 mod host;
 mod proc;
 mod prometheus;
+mod proxmox;
 mod smart;
 mod sources;
 mod volumes;
@@ -41,20 +43,24 @@ use crate::model::{
 use alerts::NO_TOKEN;
 use fast::{Fast, Sample};
 use health::{AlertsInput, Inputs};
-use sources::{Slots, SlowSource, Sources};
+use sources::{Slots, SlowSource, enabled_sources};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(3);
 const HTTP_BODY_LIMIT: u64 = 10 * 1024 * 1024;
 
-static HTTP_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+fn build_agent(tls: ureq::tls::TlsConfig) -> ureq::Agent {
     ureq::Agent::config_builder()
+        .tls_config(tls)
         .timeout_global(Some(HTTP_TIMEOUT))
         .max_redirects(0)
         .proxy(None)
         .http_status_as_error(true)
         .build()
         .new_agent()
-});
+}
+
+static HTTP_AGENT: LazyLock<ureq::Agent> =
+    LazyLock::new(|| build_agent(ureq::tls::TlsConfig::default()));
 
 fn http_agent() -> &'static ureq::Agent {
     &HTTP_AGENT
@@ -140,7 +146,7 @@ impl StopSignal {
 }
 
 fn run_source_worker(
-    mut adapter: Box<dyn SlowSource + Send>,
+    mut adapter: Box<dyn SlowSource>,
     config: &Config,
     slots: &Mutex<Slots>,
     stop: &StopSignal,
@@ -177,11 +183,11 @@ impl Collector {
     /// Spawns one background thread per enabled source adapter.
     pub fn start(config: &Config) -> Self {
         let config = Arc::new(config.clone());
-        let adapters = Sources::new(&config).into_enabled(&config);
+        let adapters = enabled_sources(&config);
         Self::start_with_adapters(config, adapters)
     }
 
-    fn start_with_adapters(config: Arc<Config>, adapters: Vec<Box<dyn SlowSource + Send>>) -> Self {
+    fn start_with_adapters(config: Arc<Config>, adapters: Vec<Box<dyn SlowSource>>) -> Self {
         let slots = Arc::new(Mutex::new(Slots::prepare(&config, Instant::now())));
         let stop = Arc::new(StopSignal::new());
 
@@ -225,12 +231,24 @@ impl Drop for Collector {
 /// One complete synchronous pass: two fast samples one second apart and every
 /// enabled adapter run concurrently up to `sources.snapshot_timeout_secs`.
 pub fn collect_once(config: &Config) -> Snapshot {
+    sample_once(config).0
+}
+
+/// The daemon tolerates transient failures. An explicit installation check
+/// additionally verifies the configured Proxmox credentials and permissions.
+pub fn check_once(config: &Config) -> anyhow::Result<Snapshot> {
+    let (snapshot, readiness) = sample_once(config);
+    readiness?;
+    Ok(snapshot)
+}
+
+fn sample_once(config: &Config) -> (Snapshot, anyhow::Result<()>) {
     let started = Instant::now();
     let config = Arc::new(config.clone());
     let mut fast = Fast::new();
     fast.sample(&config);
 
-    let adapters = Sources::new(&config).into_enabled(&config);
+    let adapters = enabled_sources(&config);
     let slots = Arc::new(Mutex::new(Slots::prepare(&config, started)));
     let pending = Arc::new((Mutex::new(adapters.len()), Condvar::new()));
 
@@ -307,7 +325,7 @@ pub fn collect_once(config: &Config) -> Snapshot {
     }
     let sample = fast.sample(&config);
     let slots = lock(&slots);
-    assemble(&config, sample, &slots)
+    (assemble(&config, sample, &slots), slots.proxmox.readiness())
 }
 
 /// Merges a fast sample with the current source slots into a snapshot.
@@ -352,6 +370,10 @@ fn assemble(config: &Config, sample: Sample, slots: &Slots) -> Snapshot {
             hardware: false,
         });
     }
+
+    let proxmox = slots
+        .proxmox
+        .snapshot(config, now, now_unix, systemd, &mut extra_problems);
 
     // Collect external metrics & alerts in TOML order.
     let mut external_metrics: Vec<ExternalMetric> = Vec::new();
@@ -447,6 +469,7 @@ fn assemble(config: &Config, sample: Sample, slots: &Slots) -> Snapshot {
         top_cpu,
         top_memory,
         services,
+        proxmox,
         ci: Ci {
             available: docker.is_some(),
             running: docker.map_or_default(|d| d.pipelines.clone()),
@@ -521,7 +544,7 @@ mod tests {
             .unwrap(),
         );
         let (tx, rx) = mpsc::channel();
-        let adapters: Vec<Box<dyn SlowSource + Send>> = vec![
+        let adapters: Vec<Box<dyn SlowSource>> = vec![
             Box::new(BlockingAdapter {
                 rx: Mutex::new(Some(rx)),
             }),

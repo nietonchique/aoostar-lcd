@@ -8,7 +8,9 @@ pub mod theme;
 use image::RgbImage;
 use std::time::{Duration, Instant};
 
+use crate::config::proxmox::ClusterMode;
 use crate::config::{Config, SourceId};
+use crate::model::proxmox::{Guest, GuestState, Kind, Resources};
 use crate::model::{Severity, Snapshot};
 
 use i18n::I18n;
@@ -27,6 +29,16 @@ pub enum Page {
     Home,
     /// Outages and firing alerts; only while there are any.
     Problems,
+    /// Proxmox VE overview: running/total VM & LXC, host CPU and RAM.
+    Pve,
+    /// Proxmox VE top 4 guests.
+    PveGuests,
+    /// Shared Proxmox VE storage / Proxmox Backup Server datastores (PBS main).
+    ProxmoxStorage,
+    /// Shared Proxmox VE / PBS active and recent tasks.
+    ProxmoxTasks,
+    /// Proxmox VE cluster quorum and nodes; only while non-empty.
+    PveCluster,
     /// External JSON metrics (3 per group, 0-based group index); only while non-empty.
     External(usize),
     /// Running and queued pipelines; only while CI is active.
@@ -41,11 +53,16 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 16] = [
         Self::Alarm,
         Self::Startup,
         Self::Home,
         Self::Problems,
+        Self::Pve,
+        Self::PveGuests,
+        Self::ProxmoxStorage,
+        Self::ProxmoxTasks,
+        Self::PveCluster,
         Self::External(0),
         Self::Ci,
         Self::Hdd,
@@ -61,6 +78,11 @@ impl Page {
             Self::Startup => "startup",
             Self::Home => "home",
             Self::Problems => "problems",
+            Self::Pve => "pve",
+            Self::PveGuests => "pve_guests",
+            Self::ProxmoxStorage => "proxmox_storage",
+            Self::ProxmoxTasks => "proxmox_tasks",
+            Self::PveCluster => "pve_cluster",
             Self::External(_) => "external",
             Self::Ci => "ci",
             Self::Hdd => "hdd",
@@ -73,14 +95,6 @@ impl Page {
 
     pub fn from_slug(slug: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|page| page.slug() == slug)
-    }
-
-    /// Canonical plan representation (normalizes `External(idx)` to `External(0)`).
-    const fn canonical(self) -> Self {
-        match self {
-            Self::External(_) => Self::External(0),
-            other => other,
-        }
     }
 }
 
@@ -167,7 +181,12 @@ pub fn service_alarms(snapshot: &Snapshot, strings: &I18n, config: &Config) -> V
         push_alarm(
             &mut items,
             strings.subject(&problem.subject),
-            strings.t("alarm.service_down").to_owned(),
+            match problem.detail.as_str() {
+                "guest stopped" | "guest missing" | "storage offline" | "quorum lost" => {
+                    strings.detail(&problem.detail)
+                }
+                _ => strings.t("alarm.service_down").to_owned(),
+            },
         );
     }
     items
@@ -221,10 +240,77 @@ pub fn ci_relevant(snapshot: &Snapshot) -> bool {
     !snapshot.ci.running.is_empty() || snapshot.ci.queued.unwrap_or(0) > 0
 }
 
+/// Guests shown on `pve_guests`: stopped guests stay in `resources.guests` for
+/// overview totals, and are filtered from the top list unless `show_stopped` is set.
+pub(crate) fn visible_guests<'a>(
+    resources: &'a Resources,
+    config: &Config,
+) -> impl Iterator<Item = &'a Guest> {
+    let show_stopped = config.proxmox.as_ref().is_some_and(|p| p.show_stopped);
+    resources
+        .guests
+        .iter()
+        .filter(move |guest| show_stopped || guest.state != GuestState::Stopped)
+}
+
+fn proxmox_allowed(config: &Config) -> bool {
+    config.sources.proxmox.enabled != Some(false)
+}
+
 fn page_visible(page: Page, snapshot: &Snapshot, config: &Config) -> bool {
     match page {
         Page::Home | Page::Temps | Page::Load | Page::Space => true,
         Page::Problems => !snapshot.health.problems.is_empty(),
+        Page::Pve => {
+            proxmox_allowed(config)
+                && snapshot
+                    .proxmox
+                    .as_ref()
+                    .is_some_and(|proxmox| proxmox.kind == Kind::Pve)
+        }
+        Page::PveGuests => {
+            proxmox_allowed(config)
+                && snapshot.proxmox.as_ref().is_some_and(|proxmox| {
+                    proxmox.kind == Kind::Pve
+                        && proxmox
+                            .resources
+                            .as_ref()
+                            .is_some_and(|res| visible_guests(res, config).next().is_some())
+                })
+        }
+        Page::ProxmoxStorage => {
+            proxmox_allowed(config)
+                && snapshot.proxmox.as_ref().is_some_and(|proxmox| {
+                    proxmox.kind == Kind::Pbs
+                        || proxmox
+                            .resources
+                            .as_ref()
+                            .is_some_and(|res| !res.storage.is_empty())
+                })
+        }
+        Page::ProxmoxTasks => {
+            proxmox_allowed(config)
+                && snapshot.proxmox.as_ref().is_some_and(|proxmox| {
+                    proxmox
+                        .tasks
+                        .as_ref()
+                        .is_some_and(|tasks| !tasks.active.is_empty() || !tasks.recent.is_empty())
+                })
+        }
+        Page::PveCluster => {
+            proxmox_allowed(config)
+                && config
+                    .proxmox
+                    .as_ref()
+                    .is_none_or(|cfg| cfg.cluster != ClusterMode::Off)
+                && snapshot.proxmox.as_ref().is_some_and(|proxmox| {
+                    proxmox.kind == Kind::Pve
+                        && proxmox
+                            .cluster
+                            .as_ref()
+                            .is_some_and(|cluster| !cluster.nodes.is_empty())
+                })
+        }
         Page::External(_) => !snapshot.external.is_empty(),
         Page::Ci => {
             (config.source_enabled(SourceId::Docker) || config.source_enabled(SourceId::Queue))
@@ -249,38 +335,16 @@ pub fn plan(snapshot: &Snapshot, config: &Config, strings: &I18n) -> Vec<Page> {
         return vec![Page::Alarm];
     }
 
-    if let Some(configured) = &config.display.pages {
-        let mut pages = Vec::with_capacity(configured.len());
-        for slug in configured {
-            if let Some(page) = Page::from_slug(slug)
-                && page_visible(page, snapshot, config)
-            {
-                pages.push(page.canonical());
-            }
-        }
-        if !pages.is_empty() {
-            return pages;
-        }
+    let visible = |page: &Page| page_visible(*page, snapshot, config);
+    // Validation guarantees at least one permanent page for custom orders.
+    match &config.display.pages {
+        Some(slugs) => slugs
+            .iter()
+            .filter_map(|slug| Page::from_slug(slug))
+            .filter(visible)
+            .collect(),
+        None => Page::ALL.into_iter().filter(visible).collect(),
     }
-
-    let mut pages = vec![Page::Home];
-    if page_visible(Page::Problems, snapshot, config) {
-        pages.push(Page::Problems);
-    }
-    if page_visible(Page::External(0), snapshot, config) {
-        pages.push(Page::External(0));
-    }
-    if page_visible(Page::Ci, snapshot, config) {
-        pages.push(Page::Ci);
-    }
-    if page_visible(Page::Hdd, snapshot, config) {
-        pages.push(Page::Hdd);
-    }
-    if page_visible(Page::Zfs, snapshot, config) {
-        pages.push(Page::Zfs);
-    }
-    pages.extend([Page::Temps, Page::Load, Page::Space]);
-    pages
 }
 
 pub const EXTERNAL_PAGE_SIZE: usize = 3;
@@ -675,5 +739,248 @@ mod tests {
                 .0,
             Page::Temps
         );
+    }
+
+    #[test]
+    fn proxmox_pve_pages_are_visible_from_fixture_with_default_config() {
+        use crate::model::proxmox::{
+            Cluster, GuestKind, Node, Proxmox, Storage, Task, TaskKind, TaskResult, Tasks,
+        };
+
+        let cfg = Config::parse(include_str!("../../../../config.example.toml")).unwrap();
+        let mut snap = Snapshot {
+            proxmox: Some(Proxmox {
+                kind: Kind::Pve,
+                node: "pve1".into(),
+                resources: Some(Resources {
+                    guests: vec![
+                        Guest {
+                            id: 101,
+                            kind: GuestKind::Vm,
+                            name: "app".into(),
+                            node: "pve1".into(),
+                            state: GuestState::Running,
+                            cpu_percent: Some(12.0),
+                            mem_used: Some(2 << 30),
+                            mem_total: Some(4 << 30),
+                        },
+                        Guest {
+                            id: 102,
+                            kind: GuestKind::Lxc,
+                            name: "idle".into(),
+                            node: "pve1".into(),
+                            state: GuestState::Stopped,
+                            ..Guest::default()
+                        },
+                    ],
+                    storage: vec![Storage {
+                        name: "local-zfs".into(),
+                        node: "pve1".into(),
+                        backend: "zfspool".into(),
+                        available: Some(true),
+                        used: Some(400 << 30),
+                        total: Some(1000 << 30),
+                    }],
+                }),
+                tasks: Some(Tasks {
+                    active: Vec::new(),
+                    recent: vec![Task {
+                        kind: TaskKind::Backup,
+                        target: "vm/101".into(),
+                        started_at: 100,
+                        ended_at: Some(200),
+                        result: Some(TaskResult::Ok),
+                        ..Task::default()
+                    }],
+                }),
+                cluster: Some(Cluster {
+                    name: "lab".into(),
+                    quorate: Some(true),
+                    nodes: vec![
+                        Node {
+                            name: "pve1".into(),
+                            online: Some(true),
+                        },
+                        Node {
+                            name: "pve2".into(),
+                            online: Some(true),
+                        },
+                    ],
+                }),
+            }),
+            ..Snapshot::default()
+        };
+
+        assert_eq!(
+            plan(&snap, &cfg, &I18n::english()),
+            [
+                Page::Home,
+                Page::Pve,
+                Page::PveGuests,
+                Page::ProxmoxStorage,
+                Page::ProxmoxTasks,
+                Page::PveCluster,
+                Page::Temps,
+                Page::Load,
+                Page::Space,
+            ]
+        );
+
+        // Standalone cluster with empty nodes skips pve_cluster.
+        snap.proxmox.as_mut().unwrap().cluster = Some(Cluster::default());
+        assert!(!plan(&snap, &cfg, &I18n::english()).contains(&Page::PveCluster));
+
+        // Only stopped guests: pve overview stays, pve_guests skipped unless show_stopped=true.
+        snap.proxmox
+            .as_mut()
+            .unwrap()
+            .resources
+            .as_mut()
+            .unwrap()
+            .guests
+            .retain(|g| g.state == GuestState::Stopped);
+        let without_stopped = plan(&snap, &cfg, &I18n::english());
+        assert!(without_stopped.contains(&Page::Pve));
+        assert!(!without_stopped.contains(&Page::PveGuests));
+
+        let show_stopped_cfg = Config::parse(
+            "[display]\ndevice = \"/dev/ttyS0\"\n\
+             [proxmox]\nkind = \"pve\"\nnode = \"pve1\"\n\
+             url = \"https://pve.example:8006\"\ntoken_file = \"/run/token\"\n\
+             show_stopped = true\n",
+        )
+        .unwrap();
+        assert!(plan(&snap, &show_stopped_cfg, &I18n::english()).contains(&Page::PveGuests));
+
+        // Explicit [sources.proxmox] enabled = false hides all Proxmox pages.
+        let disabled_cfg = Config::parse(
+            "[display]\ndevice = \"/dev/ttyS0\"\n\
+             [sources.proxmox]\nenabled = false\n",
+        )
+        .unwrap();
+        assert_eq!(
+            plan(&snap, &disabled_cfg, &I18n::english()),
+            [Page::Home, Page::Temps, Page::Load, Page::Space]
+        );
+    }
+
+    #[test]
+    fn proxmox_pbs_uses_storage_as_main_and_skips_pve_pages() {
+        use crate::model::proxmox::{Proxmox, Storage, Task, TaskKind, TaskResult, Tasks};
+
+        let cfg = Config::parse(include_str!("../../../../config.example.toml")).unwrap();
+        let mut snap = Snapshot {
+            proxmox: Some(Proxmox {
+                kind: Kind::Pbs,
+                node: "localhost".into(),
+                resources: Some(Resources {
+                    guests: Vec::new(),
+                    storage: vec![Storage {
+                        name: "backups".into(),
+                        node: "localhost".into(),
+                        backend: "pbs".into(),
+                        available: Some(true),
+                        used: Some(3 << 40),
+                        total: Some(10 << 40),
+                    }],
+                }),
+                tasks: Some(Tasks {
+                    active: vec![Task {
+                        kind: TaskKind::Verify,
+                        target: "backups".into(),
+                        started_at: 500,
+                        ..Task::default()
+                    }],
+                    recent: vec![Task {
+                        kind: TaskKind::Gc,
+                        target: "backups".into(),
+                        started_at: 100,
+                        ended_at: Some(150),
+                        result: Some(TaskResult::Ok),
+                        ..Task::default()
+                    }],
+                }),
+                cluster: None,
+            }),
+            ..Snapshot::default()
+        };
+
+        assert_eq!(
+            plan(&snap, &cfg, &I18n::english()),
+            [
+                Page::Home,
+                Page::ProxmoxStorage,
+                Page::ProxmoxTasks,
+                Page::Temps,
+                Page::Load,
+                Page::Space,
+            ]
+        );
+
+        // Even with no tasks and no fresh resources, PBS storage stays as the PBS main page.
+        snap.proxmox.as_mut().unwrap().resources = None;
+        snap.proxmox.as_mut().unwrap().tasks = None;
+        assert_eq!(
+            plan(&snap, &cfg, &I18n::english()),
+            [
+                Page::Home,
+                Page::ProxmoxStorage,
+                Page::Temps,
+                Page::Load,
+                Page::Space,
+            ]
+        );
+    }
+
+    #[test]
+    fn proxmox_slugs_roundtrip_and_rotate_with_custom_durations() {
+        use crate::model::proxmox::{Proxmox, Storage};
+
+        for (slug, expected) in [
+            ("pve", Page::Pve),
+            ("pve_guests", Page::PveGuests),
+            ("pve_cluster", Page::PveCluster),
+            ("proxmox_storage", Page::ProxmoxStorage),
+            ("proxmox_tasks", Page::ProxmoxTasks),
+        ] {
+            assert_eq!(Page::from_slug(slug), Some(expected));
+            assert_eq!(expected.slug(), slug);
+        }
+
+        let cfg = Config::parse(
+            "[display]\ndevice = \"/dev/ttyS0\"\n\
+             page_seconds = 10\n\
+             pages = [\"home\", \"proxmox_storage\"]\n\
+             [display.durations]\nhome = 4\nproxmox_storage = 6\n",
+        )
+        .unwrap();
+        let snap = Snapshot {
+            proxmox: Some(Proxmox {
+                kind: Kind::Pbs,
+                node: "localhost".into(),
+                resources: Some(Resources {
+                    guests: Vec::new(),
+                    storage: vec![Storage {
+                        name: "main".into(),
+                        available: Some(true),
+                        used: Some(1 << 30),
+                        total: Some(10 << 30),
+                        ..Storage::default()
+                    }],
+                }),
+                tasks: None,
+                cluster: None,
+            }),
+            ..Snapshot::default()
+        };
+
+        let en = I18n::english();
+        let t0 = Instant::now();
+        let mut rot = Rotation::new(t0);
+        assert_eq!(rot.tick(&snap, &cfg, &en, t0).0, Page::Home);
+        let t1 = t0 + Duration::from_secs(4);
+        assert_eq!(rot.tick(&snap, &cfg, &en, t1).0, Page::ProxmoxStorage);
+        let t2 = t1 + Duration::from_secs(6);
+        assert_eq!(rot.tick(&snap, &cfg, &en, t2).0, Page::Home);
     }
 }

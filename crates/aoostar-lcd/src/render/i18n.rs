@@ -181,7 +181,7 @@ impl I18n {
         // Flat sections: "section.key" entries.
         for section in [
             "status", "units", "alarm", "home", "problems", "ci", "hdd", "zfs", "temps", "load",
-            "space", "phase", "external",
+            "space", "phase", "external", "proxmox",
         ] {
             if let Some(entries) = root.get(section).and_then(|v| v.as_table()) {
                 for (key, value) in entries {

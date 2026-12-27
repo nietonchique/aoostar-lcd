@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod proxmox;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Snapshot {
@@ -25,6 +27,8 @@ pub struct Snapshot {
     /// Largest workloads by resident memory, highest first.
     pub top_memory: Vec<WorkloadMemory>,
     pub ci: Ci,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxmox: Option<proxmox::Proxmox>,
     /// Watched services (stacks and units) and their systemd state; empty
     /// while the source has not answered yet.
     pub services: Vec<ServiceStatus>,

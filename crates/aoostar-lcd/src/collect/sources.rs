@@ -17,6 +17,7 @@ use super::external::{self, ExternalData, ExternalSlot};
 use super::gpu;
 use super::host::{self, Hwmon};
 use super::prometheus::{self, Queue};
+use super::proxmox;
 use super::smart::{self, SmartInfo};
 use super::systemd::{self, SystemdState};
 use super::volumes;
@@ -111,6 +112,13 @@ impl<T> Cached<T> {
         self.error.as_deref()
     }
 
+    pub(super) fn check_sample(&self, id: &str) -> anyhow::Result<()> {
+        if self.enabled && !self.has_value() {
+            anyhow::bail!("{id}: {}", self.error().unwrap_or("snapshot timeout"));
+        }
+        Ok(())
+    }
+
     pub const fn has_value(&self) -> bool {
         self.value.is_some()
     }
@@ -119,6 +127,7 @@ impl<T> Cached<T> {
 /// Shared per-source results the snapshot merge reads.
 #[derive(Default)]
 pub struct Slots {
+    pub proxmox: proxmox::Samples,
     pub docker: Cached<DockerState>,
     pub systemd: Cached<SystemdState>,
     pub gpu: Cached<Gpu>,
@@ -148,6 +157,7 @@ impl Slots {
             let interval = config.sources.interval(id);
             let required = config.source_required(id);
             match id {
+                SourceId::Proxmox => slots.proxmox.configure(config, interval, required, now),
                 SourceId::Docker => slots.docker.configure(interval, required, now),
                 SourceId::Systemd => slots.systemd.configure(interval, required, now),
                 SourceId::Gpu => slots.gpu.configure(interval, required, now),
@@ -190,6 +200,7 @@ impl Slots {
             "volumes" => self.volumes.record(Err(reason)),
             "datasets" => self.datasets.record(Err(reason)),
             "cgroups" => self.cgroups.record(Err(reason)),
+            other if other.starts_with("proxmox.") => self.proxmox.record_error(other, reason),
             other => {
                 if let Some(ext_id) = other.strip_prefix("external.")
                     && let Some(slot) = self.external.get_mut(ext_id)
@@ -257,7 +268,7 @@ impl Slots {
     /// without a fresh sample.
     pub fn unavailable_required(&self, now: Instant, grace: u32) -> Vec<&'static str> {
         let mut out = Vec::new();
-        let checks: [(&'static str, bool); 10] = [
+        let checks = [
             ("docker", self.docker.is_unavailable(now, grace)),
             ("systemd", self.systemd.is_unavailable(now, grace)),
             ("gpu", self.gpu.is_unavailable(now, grace)),
@@ -269,6 +280,7 @@ impl Slots {
             ("datasets", self.datasets.is_unavailable(now, grace)),
             ("cgroups", self.cgroups.is_unavailable(now, grace)),
         ];
+        self.proxmox.unavailable(now, grace, &mut out);
         for (name, down) in checks {
             if down {
                 out.push(name);
@@ -300,19 +312,19 @@ pub trait SlowSource: Send {
 
 // ------------------------------------------------------------ generic polling
 
-struct PollingSource<T> {
+pub(super) struct PollingSource<T, F> {
     id: &'static str,
     interval: Duration,
-    fetch: fn(&Config) -> anyhow::Result<T>,
+    fetch: F,
     commit: fn(&mut Slots, Result<T, String>),
     staged: Option<Result<T, String>>,
 }
 
-impl<T> PollingSource<T> {
-    const fn new(
+impl<T, F: FnMut(&Config) -> anyhow::Result<T>> PollingSource<T, F> {
+    pub(super) const fn new(
         id: &'static str,
         interval: Duration,
-        fetch: fn(&Config) -> anyhow::Result<T>,
+        fetch: F,
         commit: fn(&mut Slots, Result<T, String>),
     ) -> Self {
         Self {
@@ -325,7 +337,7 @@ impl<T> PollingSource<T> {
     }
 }
 
-impl<T: Send> SlowSource for PollingSource<T> {
+impl<T: Send, F: FnMut(&Config) -> anyhow::Result<T> + Send> SlowSource for PollingSource<T, F> {
     fn id(&self) -> &str {
         self.id
     }
@@ -666,88 +678,80 @@ impl SlowSource for ExternalSource {
 
 // ----------------------------------------------------------------- registry
 
-/// Source registry: constructs only the adapters enabled by the configuration.
-pub struct Sources;
-
-impl Sources {
-    pub fn new(_config: &Config) -> Self {
-        Self
+/// Construct only adapters enabled by this profile. Each owns its poll state.
+pub fn enabled_sources(config: &Config) -> Vec<Box<dyn SlowSource>> {
+    let mut out: Vec<Box<dyn SlowSource>> = Vec::new();
+    if config.source_enabled(SourceId::Proxmox) {
+        proxmox::register(config, &mut out);
+    }
+    if config.source_enabled(SourceId::Docker) {
+        out.push(Box::new(DockerSource::new(config)));
+    }
+    if config.source_enabled(SourceId::Systemd) {
+        out.push(Box::new(PollingSource::new(
+            "systemd",
+            config.sources.interval(SourceId::Systemd),
+            |c| systemd::read(&c.services, None),
+            |s, r| s.systemd.record(r),
+        )));
+    }
+    if config.source_enabled(SourceId::Gpu) {
+        out.push(Box::new(PollingSource::new(
+            "gpu",
+            config.sources.interval(SourceId::Gpu),
+            gpu::read,
+            |s, r| s.gpu.record(r),
+        )));
+    }
+    if config.source_enabled(SourceId::Alerts) {
+        out.push(Box::new(AlertsSource::new(config)));
+    }
+    if config.source_enabled(SourceId::Pools) {
+        out.push(Box::new(PollingSource::new(
+            "pools",
+            config.sources.interval(SourceId::Pools),
+            fetch_pools,
+            |s, r| s.pools.record(r),
+        )));
+    }
+    if config.source_enabled(SourceId::Queue) {
+        out.push(Box::new(PollingSource::new(
+            "queue",
+            config.sources.interval(SourceId::Queue),
+            fetch_queue,
+            |s, r| s.queue.record(r),
+        )));
+    }
+    if config.source_enabled(SourceId::Smart) {
+        out.push(Box::new(SmartSource::new(config)));
+    }
+    if config.source_enabled(SourceId::Hwmon) {
+        out.push(Box::new(PollingSource::new(
+            "hwmon",
+            config.sources.interval(SourceId::Hwmon),
+            fetch_hwmon,
+            |s, r| s.hwmon.record(r),
+        )));
+    }
+    if config.source_enabled(SourceId::Volumes) {
+        out.push(Box::new(PollingSource::new(
+            "volumes",
+            config.sources.interval(SourceId::Volumes),
+            fetch_volumes,
+            |s, r| s.volumes.record(r),
+        )));
+    }
+    if config.source_enabled(SourceId::Datasets) {
+        out.push(Box::new(DatasetsSource::new(config)));
+    }
+    if config.source_enabled(SourceId::Cgroups) {
+        out.push(Box::new(CgroupsSource::new(config)));
     }
 
-    /// Consumes the registry and returns every enabled source adapter.
-    #[allow(clippy::unused_self)] // Registry consumes itself by design.
-    pub fn into_enabled(self, config: &Config) -> Vec<Box<dyn SlowSource + Send>> {
-        let mut out: Vec<Box<dyn SlowSource + Send>> = Vec::new();
-
-        if config.source_enabled(SourceId::Docker) {
-            out.push(Box::new(DockerSource::new(config)));
-        }
-        if config.source_enabled(SourceId::Systemd) {
-            out.push(Box::new(PollingSource::new(
-                "systemd",
-                config.sources.interval(SourceId::Systemd),
-                |c| systemd::read(&c.services, None),
-                |s, r| s.systemd.record(r),
-            )));
-        }
-        if config.source_enabled(SourceId::Gpu) {
-            out.push(Box::new(PollingSource::new(
-                "gpu",
-                config.sources.interval(SourceId::Gpu),
-                gpu::read,
-                |s, r| s.gpu.record(r),
-            )));
-        }
-        if config.source_enabled(SourceId::Alerts) {
-            out.push(Box::new(AlertsSource::new(config)));
-        }
-        if config.source_enabled(SourceId::Pools) {
-            out.push(Box::new(PollingSource::new(
-                "pools",
-                config.sources.interval(SourceId::Pools),
-                fetch_pools,
-                |s, r| s.pools.record(r),
-            )));
-        }
-        if config.source_enabled(SourceId::Queue) {
-            out.push(Box::new(PollingSource::new(
-                "queue",
-                config.sources.interval(SourceId::Queue),
-                fetch_queue,
-                |s, r| s.queue.record(r),
-            )));
-        }
-        if config.source_enabled(SourceId::Smart) {
-            out.push(Box::new(SmartSource::new(config)));
-        }
-        if config.source_enabled(SourceId::Hwmon) {
-            out.push(Box::new(PollingSource::new(
-                "hwmon",
-                config.sources.interval(SourceId::Hwmon),
-                fetch_hwmon,
-                |s, r| s.hwmon.record(r),
-            )));
-        }
-        if config.source_enabled(SourceId::Volumes) {
-            out.push(Box::new(PollingSource::new(
-                "volumes",
-                config.sources.interval(SourceId::Volumes),
-                fetch_volumes,
-                |s, r| s.volumes.record(r),
-            )));
-        }
-        if config.source_enabled(SourceId::Datasets) {
-            out.push(Box::new(DatasetsSource::new(config)));
-        }
-        if config.source_enabled(SourceId::Cgroups) {
-            out.push(Box::new(CgroupsSource::new(config)));
-        }
-
-        for ext in config.external.iter().filter(|e| e.enabled) {
-            out.push(Box::new(ExternalSource::new(ext.clone())));
-        }
-        out
+    for ext in config.external.iter().filter(|e| e.enabled) {
+        out.push(Box::new(ExternalSource::new(ext.clone())));
     }
+    out
 }
 
 #[cfg(test)]
@@ -767,7 +771,7 @@ mod tests {
              [sources.gpu]\nenabled = false\n\
              [sources.cgroups]\ninterval_secs = 7\n",
         );
-        let adapters = Sources::new(&cfg).into_enabled(&cfg);
+        let adapters = enabled_sources(&cfg);
         let map: HashMap<&str, Duration> =
             adapters.iter().map(|a| (a.id(), a.interval())).collect();
         assert!(!map.contains_key("docker"));
@@ -788,7 +792,7 @@ mod tests {
              [zfs]\npools = [\"tank\"]\n\
              [ci]\nprometheus_url = \"http://prom\"\nqueue_query = \"sum(queued)\"\n",
         );
-        let adapters = Sources::new(&full).into_enabled(&full);
+        let adapters = enabled_sources(&full);
         let ids: Vec<&str> = adapters.iter().map(|a| a.id()).collect();
         for expected in [
             "docker", "systemd", "gpu", "alerts", "pools", "queue", "smart", "hwmon", "volumes",

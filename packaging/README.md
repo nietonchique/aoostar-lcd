@@ -19,8 +19,8 @@ Release builds target x86_64. Packages and tarballs use `/usr/bin/aoostar-lcd`. 
 2. Push the verified commit to the source repository. Check deployment, then inspect `publish/publish.sh --dry-run` in the private repository.
 3. Run `publish/publish.sh "Release aoostar-lcd vX.Y.Z"`. Confirm `gh-main` matches the public `main` and wait for CI on that commit.
 4. Run `git tag -a vX.Y.Z gh-main -m "aoostar-lcd vX.Y.Z"` and `git push github refs/tags/vX.Y.Z` with the actual version.
-5. The [release workflow](../.github/workflows/release.yml) checks the tag and unit, builds the tarball, DEB and RPM, and publishes them with checksums. Download all four assets and run `sha256sum --strict -c SHA256SUMS.txt`. Verify that the packages include the application license and the driver and font notices.
+5. The [release workflow](../.github/workflows/release.yml) checks the tag and unit and reads highlights from the matching `## vX.Y.Z` section of the changelog. Download the tarball, DEB, RPM, `proxmox.sh` and `SHA256SUMS.txt`. Run `sha256sum --strict -c SHA256SUMS.txt`. Verify that the packages include the application license and the driver and font notices.
 
 ## Arch packages
 
-`aur/PKGBUILD-git` builds public `main`. `aur/PKGBUILD` pins a released binary. For a binary update, change `pkgver`, copy the matching tarball digest from `SHA256SUMS.txt`, then run `makepkg --printsrcinfo > .SRCINFO` in `packaging/aur`. Test the package locally before publishing. The separate `aur/publish.sh` helper pushes the prepared recipe to the AUR.
+`aur/PKGBUILD-git` builds public `main`. For the binary package, run `packaging/aur/publish.sh --dry-run` on Arch with `gh`, `jq`, `git` and `base-devel`. The helper checks the latest stable release against a successful tag workflow, verifies the tarball checksum, generates `PKGBUILD` and `.SRCINFO` from the local template, and builds the package. Run `packaging/aur/publish.sh --publish` with the maintainer's AUR SSH identity configured to push. Already published or older versions are skipped.

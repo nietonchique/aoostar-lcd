@@ -15,7 +15,8 @@ language = "en"
 # Base seconds each page stays on screen (Home defaults to 2x unless overridden).
 page_seconds = 10
 # Optional ordered list of rotating pages (slugs: home, problems, external,
-# ci, hdd, zfs, temps, load, space). Must include at least one permanent page
+# ci, hdd, zfs, temps, load, space, pve, pve_guests, proxmox_storage,
+# proxmox_tasks, pve_cluster). Must include at least one permanent page
 # (home, temps, load, space). Omit for the built-in order.
 # pages = ["home", "problems", "external", "ci", "hdd", "zfs", "temps", "load", "space"]
 # Target frame cadence in milliseconds (default: 1000).
@@ -82,6 +83,30 @@ enabled = false
 # Index, UUID, or PCI bus ID passed to `nvidia-smi --id=...`. Omit for first GPU.
 # device = "0"
 
+# Optional Proxmox VE profile. See docs/proxmox.md for PBS and token setup.
+# [sources.proxmox]
+# interval_secs = 10
+# required = true
+#
+# [proxmox]
+# kind = "pve"
+# node = "pve01"
+# url = "https://pve01:8006"
+# ca_file = "/etc/pve/pve-root-ca.pem"
+# token_file = "/etc/aoostar-lcd/proxmox.token"
+# scope = "local"
+# cluster = "auto"
+# tasks_interval_secs = 10
+# cluster_interval_secs = 15
+# show_templates = false
+# show_stopped = false
+# guests.sort = "cpu"
+# guests.required = []
+# guests.ignore = []
+# storage.required = []
+# backups.enabled = true
+# backups.max_age_hours = 48
+#
 # [sources.systemd]
 # enabled = true
 # interval_secs = 5

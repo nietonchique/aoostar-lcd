@@ -90,6 +90,11 @@ pub fn check_fonts() -> anyhow::Result<()> {
     Fonts::load().map(|_| ())
 }
 
+#[cfg(test)]
+pub(crate) fn has_glyph(weight: Weight, ch: char) -> bool {
+    ch.is_whitespace() || font_for(weight, ch).glyph_id(ch).0 != 0
+}
+
 fn font_for(weight: Weight, ch: char) -> &'static FontRef<'static> {
     let family = match ch as u32 {
         0x0514..=0x052F => &FONTS.cyrillic_supplement,

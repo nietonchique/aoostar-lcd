@@ -2,6 +2,7 @@
 //! legibility from a distance: few items, big numbers, colour only for state.
 
 mod dashboard;
+mod proxmox;
 mod status_bar;
 mod takeover;
 
@@ -14,7 +15,7 @@ use super::Page;
 use super::canvas::{Align, Area, Canvas, Style, fit};
 use super::i18n::I18n;
 use super::theme::{
-    BACKGROUND, DETAIL, LABEL, PANEL, TEXT, TITLE, TRACK, VALUE_XL, tone_color, tone_fill,
+    BACKGROUND, DETAIL, LABEL, MIN_SIZE, PANEL, TEXT, TITLE, TRACK, VALUE_XL, tone_color, tone_fill,
 };
 
 pub use takeover::shutdown_page;
@@ -60,6 +61,11 @@ pub fn render_canvas(
         Page::Alarm | Page::Startup => unreachable!("handled above"),
         Page::Home => dashboard::home(&mut canvas, &view),
         Page::Problems => dashboard::problems(&mut canvas, &view),
+        Page::Pve => proxmox::overview(&mut canvas, &view),
+        Page::PveGuests => proxmox::guests(&mut canvas, &view),
+        Page::ProxmoxStorage => proxmox::storage(&mut canvas, &view),
+        Page::ProxmoxTasks => proxmox::tasks(&mut canvas, &view),
+        Page::PveCluster => proxmox::cluster(&mut canvas, &view),
         Page::External(group) => dashboard::external(&mut canvas, &view, group),
         Page::Ci => dashboard::ci(&mut canvas, &view),
         Page::Hdd => dashboard::hdd(&mut canvas, &view),
@@ -109,6 +115,25 @@ impl View<'_> {
             .filter(|pipeline| pipeline.started_at > 0)
             .map(|pipeline| (self.now - pipeline.started_at).max(0))
             .max()
+    }
+
+    pub fn active_proxmox_tasks(
+        &self,
+    ) -> Option<(crate::model::proxmox::Kind, usize, Option<i64>)> {
+        if !super::proxmox_allowed(self.config) {
+            return None;
+        }
+        let proxmox = self.snapshot.proxmox.as_ref()?;
+        let active = &proxmox.tasks.as_ref()?.active;
+        if active.is_empty() {
+            return None;
+        }
+        let longest = active
+            .iter()
+            .filter(|task| task.started_at > 0)
+            .map(|task| (self.now - task.started_at).max(0))
+            .max();
+        Some((proxmox.kind, active.len(), longest))
     }
 
     pub fn ci_tone(&self, seconds: i64) -> Tone {
@@ -324,6 +349,17 @@ pub(super) fn rows(top: f32, count: usize, gap: f32) -> (f32, impl Fn(usize) -> 
     (height, move |index: usize| {
         top + index as f32 * (height + gap)
     })
+}
+
+pub(super) fn table_header(canvas: &mut Canvas, columns: &[(f32, Align, &str)]) -> f32 {
+    let style = LABEL.size(MIN_SIZE);
+    let baseline = BODY_TOP + HEADER_INSET * 0.6 + Canvas::cap_height(style);
+    for &(x, align, text) in columns {
+        if !text.is_empty() {
+            canvas.text(x, baseline, align, style, text);
+        }
+    }
+    baseline + 12.0
 }
 
 pub(super) fn row_panel(canvas: &mut Canvas, y: f32, height: f32) {
@@ -769,5 +805,340 @@ mod tests {
             I18n::english().split_unit("6.8 TB"),
             ("6.8".to_owned(), "TB")
         );
+    }
+
+    #[test]
+    fn proxmox_pve_and_pbs_pages_render_within_bounds_and_respect_show_stopped() {
+        use crate::model::proxmox::{
+            Cluster, Guest, GuestKind, GuestState, Kind, Node, Proxmox, Resources, Storage, Task,
+            TaskKind, TaskResult, Tasks,
+        };
+
+        let cfg = config();
+        let body_panels = |img: &image::RgbImage| {
+            panel_runs(img, 24, PANEL)
+                .into_iter()
+                .filter(|&(start, _)| start >= BODY_TOP as u32)
+                .collect::<Vec<_>>()
+        };
+
+        let mut pve = Snapshot::default();
+        pve.host.cpu_percent = Some(28.0);
+        pve.host.load1 = Some(1.6);
+        pve.host.mem_total = 64 << 30;
+        pve.host.mem_available = 22 << 30;
+        pve.proxmox = Some(Proxmox {
+            kind: Kind::Pve,
+            node: "pve1".into(),
+            resources: Some(Resources {
+                guests: vec![
+                    Guest {
+                        id: 101,
+                        kind: GuestKind::Vm,
+                        name: "home-assistant".into(),
+                        node: "pve1".into(),
+                        state: GuestState::Running,
+                        cpu_percent: Some(24.0),
+                        mem_used: Some(3 << 30),
+                        mem_total: Some(8 << 30),
+                    },
+                    Guest {
+                        id: 102,
+                        kind: GuestKind::Lxc,
+                        name: "jellyfin".into(),
+                        node: "pve1".into(),
+                        state: GuestState::Paused,
+                        cpu_percent: None,
+                        mem_used: Some(2 << 30),
+                        mem_total: Some(4 << 30),
+                    },
+                    Guest {
+                        id: 103,
+                        kind: GuestKind::Vm,
+                        name: "stopped-vm".into(),
+                        node: "pve1".into(),
+                        state: GuestState::Stopped,
+                        ..Guest::default()
+                    },
+                    Guest {
+                        id: 104,
+                        kind: GuestKind::Vm,
+                        name: "migrating-vm".into(),
+                        node: "pve1".into(),
+                        state: GuestState::Migrating,
+                        cpu_percent: Some(10.0),
+                        mem_used: Some(4 << 30),
+                        mem_total: Some(8 << 30),
+                    },
+                ],
+                storage: (0..5)
+                    .map(|idx| Storage {
+                        name: format!("store-{idx}"),
+                        node: "pve1".into(),
+                        backend: "zfspool".into(),
+                        available: Some(idx != 4),
+                        used: Some((idx + 1) * (100 << 30)),
+                        total: Some(1000 << 30),
+                    })
+                    .collect(),
+            }),
+            tasks: Some(Tasks {
+                active: vec![Task {
+                    kind: TaskKind::Backup,
+                    target: "vm/101".into(),
+                    started_at: 1800,
+                    ..Task::default()
+                }],
+                recent: vec![
+                    Task {
+                        kind: TaskKind::Verify,
+                        target: "main".into(),
+                        started_at: 100,
+                        ended_at: Some(200),
+                        result: Some(TaskResult::Ok),
+                        ..Task::default()
+                    },
+                    Task {
+                        kind: TaskKind::Sync,
+                        target: "offsite".into(),
+                        started_at: 200,
+                        ended_at: Some(300),
+                        result: Some(TaskResult::Warning),
+                        ..Task::default()
+                    },
+                    Task {
+                        kind: TaskKind::Prune,
+                        target: "main".into(),
+                        started_at: 300,
+                        ended_at: Some(400),
+                        result: Some(TaskResult::Error),
+                        ..Task::default()
+                    },
+                    Task {
+                        kind: TaskKind::Gc,
+                        target: "main".into(),
+                        started_at: 400,
+                        ended_at: Some(500),
+                        result: Some(TaskResult::Ok),
+                        ..Task::default()
+                    },
+                ],
+            }),
+            cluster: Some(Cluster {
+                name: "prod".into(),
+                quorate: Some(true),
+                nodes: (1..=3)
+                    .map(|idx| Node {
+                        name: format!("pve{idx}"),
+                        online: Some(idx != 3),
+                    })
+                    .collect(),
+            }),
+        });
+
+        // All 16 pages render at DISPLAY_SIZE via render_all with default config.
+        let rendered = crate::render::render_all(&pve, &cfg, 2000, &I18n::english());
+        assert_eq!(rendered.len(), Page::ALL.len());
+        for (page, frame) in &rendered {
+            assert_eq!(
+                frame.dimensions(),
+                asterctl_lcd::DISPLAY_SIZE,
+                "page {}",
+                page.slug()
+            );
+        }
+
+        // Default config excludes Stopped guest -> 3 cards; show_stopped=true -> 4 cards.
+        let guests_default = render(
+            Page::PveGuests,
+            &pve,
+            &cfg,
+            2000,
+            (0, 1),
+            false,
+            &I18n::english(),
+        );
+        assert_eq!(body_panels(&guests_default).len(), 3);
+
+        let show_stopped_cfg = Config::parse(
+            "[display]\ndevice = \"/dev/ttyS0\"\n\
+             [proxmox]\nkind = \"pve\"\nnode = \"pve1\"\n\
+             url = \"https://pve.example:8006\"\ntoken_file = \"/run/token\"\n\
+             show_stopped = true\n",
+        )
+        .unwrap();
+        let guests_all = render(
+            Page::PveGuests,
+            &pve,
+            &show_stopped_cfg,
+            2000,
+            (0, 1),
+            false,
+            &I18n::english(),
+        );
+        assert_eq!(body_panels(&guests_all).len(), 4);
+
+        // 5 storages fit in 4 rows (3 + overflow); 5 tasks fit in 4 rows (3 + overflow).
+        let storage_img = render(
+            Page::ProxmoxStorage,
+            &pve,
+            &cfg,
+            2000,
+            (0, 1),
+            false,
+            &I18n::english(),
+        );
+        assert_eq!(body_panels(&storage_img).len(), 4);
+        let tasks_img = render(
+            Page::ProxmoxTasks,
+            &pve,
+            &cfg,
+            2000,
+            (0, 1),
+            false,
+            &I18n::english(),
+        );
+        assert_eq!(body_panels(&tasks_img).len(), 4);
+
+        // Localization produces distinct output for Russian vs English.
+        let tasks_ru = render(
+            Page::ProxmoxTasks,
+            &pve,
+            &cfg,
+            2000,
+            (0, 1),
+            false,
+            &I18n::russian(),
+        );
+        assert_ne!(tasks_img.as_raw(), tasks_ru.as_raw());
+
+        // PBS main storage page with 1 datastore renders 1 rich card.
+        let pbs = Snapshot {
+            proxmox: Some(Proxmox {
+                kind: Kind::Pbs,
+                node: "localhost".into(),
+                resources: Some(Resources {
+                    guests: Vec::new(),
+                    storage: vec![Storage {
+                        name: "backups".into(),
+                        node: "localhost".into(),
+                        backend: "pbs".into(),
+                        available: Some(true),
+                        used: Some(4 << 40),
+                        total: Some(10 << 40),
+                    }],
+                }),
+                tasks: None,
+                cluster: None,
+            }),
+            ..Snapshot::default()
+        };
+        let pbs_storage = render(
+            Page::ProxmoxStorage,
+            &pbs,
+            &cfg,
+            2000,
+            (0, 1),
+            false,
+            &I18n::english(),
+        );
+        assert_eq!(pbs_storage.dimensions(), asterctl_lcd::DISPLAY_SIZE);
+        assert_eq!(body_panels(&pbs_storage).len(), 1);
+    }
+
+    #[test]
+    fn all_24_locales_define_proxmox_strings_and_details() {
+        const LOCALES: [&str; 24] = [
+            "ab", "ady", "av", "az", "ce", "de", "en", "es", "fr", "hy", "inh", "ka", "kbd", "ko",
+            "krc", "kum", "lez", "nog", "os", "pl", "ru", "tr", "uk", "zh",
+        ];
+        const PROXMOX_KEYS: [&str; 32] = [
+            "proxmox.vm",
+            "proxmox.lxc",
+            "proxmox.guests",
+            "proxmox.storage",
+            "proxmox.datastores",
+            "proxmox.tasks",
+            "proxmox.cluster",
+            "proxmox.running",
+            "proxmox.stopped",
+            "proxmox.paused",
+            "proxmox.migrating",
+            "proxmox.unknown",
+            "proxmox.online",
+            "proxmox.offline",
+            "proxmox.quorate",
+            "proxmox.no_quorum",
+            "proxmox.quorum_unknown",
+            "proxmox.task_backup",
+            "proxmox.task_verify",
+            "proxmox.task_sync",
+            "proxmox.task_prune",
+            "proxmox.task_gc",
+            "proxmox.task_migration",
+            "proxmox.task_restore",
+            "proxmox.task_snapshot",
+            "proxmox.task_other",
+            "proxmox.active",
+            "proxmox.result_ok",
+            "proxmox.result_warning",
+            "proxmox.result_error",
+            "proxmox.more",
+            "proxmox.no_pve",
+        ];
+        const DETAIL_KEYS: [&str; 10] = [
+            "guest stopped",
+            "guest missing",
+            "storage offline",
+            "storage full",
+            "quorum lost",
+            "node offline",
+            "backup overdue",
+            "task failed",
+            "task warning",
+            "guest unknown",
+        ];
+
+        let check_glyphs = |lang: &str, key: &str, text: &str| {
+            for weight in [
+                crate::render::canvas::Weight::Medium,
+                crate::render::canvas::Weight::Bold,
+            ] {
+                for ch in text.chars() {
+                    assert!(
+                        crate::render::canvas::has_glyph(weight, ch),
+                        "{lang} {key}: missing glyph {ch:?} ({weight:?}) in {text:?}"
+                    );
+                }
+            }
+        };
+
+        for lang in LOCALES {
+            let cfg = Config::parse(&format!(
+                "[display]\ndevice = \"/dev/ttyS0\"\nlanguage = \"{lang}\"\n"
+            ))
+            .unwrap();
+            let strings = I18n::load(&cfg).unwrap();
+            for key in PROXMOX_KEYS.into_iter().chain([
+                "proxmox.no_guests",
+                "proxmox.no_storage",
+                "proxmox.no_tasks",
+                "proxmox.no_cluster",
+                "proxmox.no_data",
+            ]) {
+                let value = strings.t(key);
+                assert_ne!(value, key, "{lang} missing {key}");
+                assert!(!value.trim().is_empty(), "{lang} empty {key}");
+                check_glyphs(lang, key, value);
+            }
+            for key in DETAIL_KEYS {
+                let value = strings.detail(key);
+                assert!(!value.trim().is_empty(), "{lang} empty detail {key}");
+                if lang != "en" {
+                    assert_ne!(value, key, "{lang} missing localized detail {key:?}");
+                }
+                check_glyphs(lang, key, &value);
+            }
+        }
     }
 }

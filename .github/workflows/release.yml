@@ -16,6 +16,8 @@ jobs:
   build:
     name: Build and package (x86_64)
     runs-on: ubuntu-24.04
+    outputs:
+      notes: ${{ steps.notes.outputs.body }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -36,6 +38,17 @@ jobs:
             echo "::error::tag v$tag does not match crates/aoostar-lcd version $crate"
             exit 1
           fi
+
+      - name: Read release highlights from the changelog
+        id: notes
+        run: |
+          awk -v tag="$GITHUB_REF_NAME" '$1 == "##" { if (found) exit; found = $2 == tag; next } found' CHANGELOG.md > notes.md
+          grep -q '^-' notes.md || { echo "No changelog entries for $GITHUB_REF_NAME" >&2; exit 1; }
+          {
+            echo 'body<<END_RELEASE_NOTES'
+            cat notes.md
+            echo 'END_RELEASE_NOTES'
+          } >> "$GITHUB_OUTPUT"
 
       - name: Install build dependencies
         run: |
@@ -80,6 +93,7 @@ jobs:
       - name: Collect artifacts
         run: |
           cp target/debian/*.deb out/
+          cp packaging/proxmox.sh out/
           cp crates/aoostar-lcd/target/generate-rpm/*.rpm out/
           ls -l out/
 
@@ -108,6 +122,7 @@ jobs:
       - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           files: out/*
+          body: ${{ needs.build.outputs.notes }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           prerelease: ${{ contains(github.ref_name, '-') }}

@@ -243,7 +243,7 @@ fn check(config: &Config) -> anyhow::Result<()> {
         eprintln!("aoostar-lcd: warning: {warning}");
     }
     render::canvas::check_fonts().context("embedded fonts")?;
-    let snapshot = collect_once(config);
+    let snapshot = collect::check_once(config)?;
     for (page, frame) in render_all(&snapshot, config, snapshot.taken_at, &strings) {
         anyhow::ensure!(
             frame.dimensions() == asterctl_lcd::DISPLAY_SIZE,

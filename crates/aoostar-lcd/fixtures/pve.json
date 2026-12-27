@@ -1,0 +1,145 @@
+{
+  "taken_at": 1792740000,
+  "host": {
+    "cpu_percent": 23.4,
+    "cpu_temp_c": 54,
+    "mem_total": 68719476736,
+    "mem_available": 27487790694,
+    "uptime_secs": 284472
+  },
+  "proxmox": {
+    "kind": "pve",
+    "node": "pve01",
+    "resources": {
+      "guests": [
+        {
+          "id": 101,
+          "kind": "vm",
+          "name": "Workstation",
+          "node": "pve01",
+          "state": "running",
+          "cpu_percent": 82.4,
+          "mem_used": 13743895347,
+          "mem_total": 17179869184
+        },
+        {
+          "id": 204,
+          "kind": "lxc",
+          "name": "Media",
+          "node": "pve01",
+          "state": "running",
+          "cpu_percent": 38.1,
+          "mem_used": 4509715660,
+          "mem_total": 8589934592
+        },
+        {
+          "id": 103,
+          "kind": "vm",
+          "name": "Home Assistant",
+          "node": "pve01",
+          "state": "running",
+          "cpu_percent": 12.1,
+          "mem_used": 2899102925,
+          "mem_total": 4294967296
+        },
+        {
+          "id": 212,
+          "kind": "lxc",
+          "name": "PostgreSQL",
+          "node": "pve01",
+          "state": "running",
+          "cpu_percent": 5.0,
+          "mem_used": 1288490189,
+          "mem_total": 4294967296
+        },
+        {
+          "id": 105,
+          "kind": "vm",
+          "name": "Sandbox",
+          "node": "pve01",
+          "state": "stopped",
+          "cpu_percent": null,
+          "mem_used": null,
+          "mem_total": 4294967296
+        }
+      ],
+      "storage": [
+        {
+          "name": "local",
+          "backend": "dir",
+          "node": "pve01",
+          "available": true,
+          "used": 65000000000,
+          "total": 110000000000
+        },
+        {
+          "name": "local-lvm",
+          "backend": "lvmthin",
+          "node": "pve01",
+          "available": true,
+          "used": 1530000000000,
+          "total": 2000000000000
+        },
+        {
+          "name": "tank",
+          "backend": "zfspool",
+          "node": "pve01",
+          "available": true,
+          "used": 17300000000000,
+          "total": 20000000000000
+        },
+        {
+          "name": "archive",
+          "backend": "pbs",
+          "node": "pve01",
+          "available": true,
+          "used": 10800000000000,
+          "total": 40000000000000
+        }
+      ]
+    },
+    "tasks": {
+      "active": [
+        {
+          "kind": "migration",
+          "target": "204",
+          "guest_id": 204,
+          "started_at": 1792739863
+        },
+        {
+          "kind": "backup",
+          "target": "101",
+          "guest_id": 101,
+          "started_at": 1792739128
+        }
+      ],
+      "recent": [
+        {
+          "kind": "backup",
+          "target": "103",
+          "started_at": 1792739500,
+          "ended_at": 1792739660,
+          "result": "ok"
+        }
+      ]
+    },
+    "cluster": {
+      "name": "lab",
+      "quorate": true,
+      "nodes": [
+        {
+          "name": "pve01",
+          "online": true
+        },
+        {
+          "name": "pve02",
+          "online": true
+        },
+        {
+          "name": "pve03",
+          "online": true
+        }
+      ]
+    }
+  }
+}

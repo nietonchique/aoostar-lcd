@@ -13,7 +13,7 @@ use crate::render::theme::{
 use super::{
     BODY_HEIGHT, BODY_TOP, GAP, HEADER_INSET, HEIGHT, Headline, MARGIN, PAD, RIGHT_EDGE, Tile,
     View, WIDTH, cap_center_baseline, card, center_baseline, center_baseline_pair, empty_message,
-    headline, row_panel, rows, two_line_baselines,
+    headline, row_panel, rows, table_header, two_line_baselines,
 };
 
 pub(super) fn home(canvas: &mut Canvas, view: &View<'_>) {
@@ -467,15 +467,6 @@ pub(super) fn ci(canvas: &mut Canvas, view: &View<'_>) {
 const HDD_BUSY_RIGHT: f32 = 340.0;
 const HDD_READ_RIGHT: f32 = 570.0;
 const HDD_WRITE_RIGHT: f32 = 790.0;
-
-fn table_header(canvas: &mut Canvas, columns: &[(f32, Align, &str)]) -> f32 {
-    let style = LABEL.size(MIN_SIZE);
-    let baseline = BODY_TOP + HEADER_INSET * 0.6 + Canvas::cap_height(style);
-    for &(x, align, text) in columns {
-        canvas.text(x, baseline, align, style, text);
-    }
-    baseline + 12.0
-}
 
 /// One row per HDD: busy %, read, write, temperature. Scales to any count.
 pub(super) fn hdd(canvas: &mut Canvas, view: &View<'_>) {

@@ -5,11 +5,7 @@
 //! 64 KiB, and validates schema v1 strictly without leaking file contents in
 //! error messages.
 
-use std::fs::File;
-use std::io::Read;
-use std::path::Path;
-
-use rustix::fs::{CWD, FileType, Mode, OFlags, fstat, openat};
+use super::file::{Access, read_regular_bounded};
 use serde::Deserialize;
 
 use crate::config::ExternalSourceConfig;
@@ -112,38 +108,14 @@ struct RawAlert {
 /// Reads and validates an external JSON file at `config.path` against `now_unix`.
 /// Error strings contain only the source `id` and an error category.
 pub fn read_file(config: &ExternalSourceConfig, now_unix: i64) -> Result<ExternalData, String> {
-    let bytes = read_regular_bounded(&config.path, &config.id)?;
+    let bytes = read_regular_bounded(
+        &config.path,
+        &config.id,
+        MAX_EXTERNAL_BYTES,
+        Access::Regular,
+    )?;
     let text = std::str::from_utf8(&bytes).map_err(|_| format!("{}: invalid utf8", config.id))?;
     parse_v1(text, config, now_unix)
-}
-
-fn read_regular_bounded(path: &Path, id: &str) -> Result<Vec<u8>, String> {
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let fd = openat(CWD, path, flags, Mode::empty()).map_err(|err| {
-        if err == rustix::io::Errno::NOENT {
-            format!("{id}: missing")
-        } else if err == rustix::io::Errno::LOOP {
-            format!("{id}: symlink rejected")
-        } else if err == rustix::io::Errno::ACCESS || err == rustix::io::Errno::PERM {
-            format!("{id}: permission denied")
-        } else {
-            format!("{id}: open failed")
-        }
-    })?;
-    let stat = fstat(&fd).map_err(|_| format!("{id}: stat failed"))?;
-    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
-        return Err(format!("{id}: not a regular file"));
-    }
-    let mut file = File::from(fd);
-    let mut buf = Vec::new();
-    (&mut file)
-        .take((MAX_EXTERNAL_BYTES + 1) as u64)
-        .read_to_end(&mut buf)
-        .map_err(|_| format!("{id}: read failed"))?;
-    if buf.len() > MAX_EXTERNAL_BYTES {
-        return Err(format!("{id}: file too large"));
-    }
-    Ok(buf)
 }
 
 pub fn parse_v1(

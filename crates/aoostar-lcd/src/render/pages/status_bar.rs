@@ -74,7 +74,7 @@ pub(super) fn draw(canvas: &mut Canvas, view: &View<'_>, (index, count): (usize,
     let mut right = WIDTH - PAD - clock_width - 22.0;
 
     if count > 1 {
-        let step = 20.0;
+        let step = if count > 10 { 15.0 } else { 20.0 };
         let first = right - step * (count as f32 - 1.0) - 6.0;
         for dot_index in 0..count {
             let x = first + step * dot_index as f32;
@@ -155,6 +155,17 @@ fn chips(view: &View<'_>) -> Vec<Chip> {
                 tone => tone_color(tone),
             },
         });
+    }
+    if let Some((kind, count, longest)) = view.active_proxmox_tasks() {
+        let text = match longest {
+            Some(secs) => format!(
+                "{} {count} · {}",
+                kind.as_str(),
+                strings.stopwatch_short(secs)
+            ),
+            None => format!("{} {count}", kind.as_str()),
+        };
+        chips.push(Chip { text, color: BLUE });
     }
     if crate::render::hdd_relevant(snapshot, view.config) {
         chips.push(Chip {
