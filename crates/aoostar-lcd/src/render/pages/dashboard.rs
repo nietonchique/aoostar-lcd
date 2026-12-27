@@ -885,7 +885,7 @@ pub(super) fn space(canvas: &mut Canvas, view: &View<'_>) {
             );
             continue;
         }
-        let used_percent = (item.total > 0).then(|| item.used as f32 * 100.0 / item.total as f32);
+        let used_percent = (item.total > 0).then_some(item.used as f32 * 100.0 / item.total as f32);
         let tone = if item.problem {
             Tone::Critical
         } else {

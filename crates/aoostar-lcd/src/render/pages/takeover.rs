@@ -288,7 +288,7 @@ pub(super) fn startup(view: &View<'_>) -> Canvas {
         accent: BLUE,
         big: format!("{up} / {total}"),
         big_label: strings.tn("plurals.services_up", up as u64),
-        progress: (total > 0).then(|| up as f32 / total as f32),
+        progress: (total > 0).then_some(up as f32 / total as f32),
         details: vec![view.snapshot.host.uptime_secs.map_or_else(
             || format!("{} --", strings.t("phase.uptime")),
             |uptime| format!("{} {}", strings.t("phase.uptime"), stopwatch(uptime as i64)),
@@ -346,7 +346,7 @@ pub fn shutdown_page(
         },
         big_label: strings.tn("plurals.services_stopped", progress.stopped as u64),
         progress: (have_state && progress.total > 0)
-            .then(|| progress.stopped as f32 / progress.total as f32),
+            .then_some(progress.stopped as f32 / progress.total as f32),
         details: {
             let mut details = vec![format!(
                 "{} {}",
