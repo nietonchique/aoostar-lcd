@@ -10,20 +10,21 @@ Status panel for the AOOSTAR WTR MAX front LCD (960×376, USB serial).
 
 ![rotation](docs/img/rotation.gif)
 
-One systemd service renders every page: alarms, boot and shutdown progress,
-disks, ZFS, Docker, CI. 10 languages built in, auto-detected from the system
-locale.
+One systemd service drives the display in 10 languages. The examples below
+use simulated data, including Gitea Actions and Woodpecker jobs, UPS readings
+from a local JSON file, and a service outage.
 
 | | | | |
 |---|---|---|---|
 | ![home](docs/img/home.png) | ![startup](docs/img/startup.png) | ![alarm](docs/img/alarm.png) | ![reboot](docs/img/reboot.png) |
 | ![problems](docs/img/problems.png) | ![ci](docs/img/ci.png) | ![hdd](docs/img/hdd.png) | ![zfs](docs/img/zfs.png) |
+| ![External metrics](docs/img/external.png) | ![Temperatures](docs/img/temps.png) | ![Workloads](docs/img/load.png) | ![Space](docs/img/space.png) |
 
 ## What you see
 
-Pages rotate by relevance. The summary is always there; problems, CI and HDD
-join only while relevant; a full-screen blinking **ALARM** takes over when a
-configured disk/pool breaks or a critical service is down. On boot a
+Choose the page order and timing in TOML. Contextual pages appear when
+relevant. Critical service or storage failures can trigger a full-screen
+**ALARM**. By default, only the title flashes. On boot a
 **STARTUP** page lists watched services that aren't up yet. On poweroff or
 reboot, an `ExecStopPost` hook draws **SHUTDOWN / REBOOT** progress until
 every watched service is down.
@@ -34,8 +35,9 @@ every watched service is down.
 curl -fsSL https://raw.githubusercontent.com/nietonchique/aoostar-lcd/main/packaging/install.sh | sudo sh
 ```
 
-Detects apt/dnf/pacman and installs the matching package; falls back to the
-tarball. Or build from source:
+The installer checks the download and uses a DEB, RPM or tarball. On Arch,
+update an existing pacman package through its package manager. For a fresh
+install, the script uses the tarball. Or build from source:
 
 ```bash
 cargo build --locked --release -p aoostar-lcd
@@ -59,9 +61,8 @@ Noto Sans SC/KR fonts.
 
 ## Docs
 
-- **[Where the data comes from](docs/data-sources.md)** — 11 read-only
-  sources, what each reads, at what interval, how failures degrade.
-- **[Configuration](docs/configuration.md)** — every section and key.
+- **[Data sources](docs/data-sources.md)** — inputs and refresh intervals.
+- **[Configuration](config.example.toml)** — annotated settings and examples.
 - **[Boot and power transitions](docs/boot-shutdown.md)** — why the unit is
   wired the way it is.
 - **[Release runbook](packaging/README.md)** — how to cut a version, tag,
